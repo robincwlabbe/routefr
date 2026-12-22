@@ -171,3 +171,12 @@ France entière.
   plus de l'option `--phast-from-minutes` du lancement.
 - Structure PHAST partagée entre les routeurs au lieu d'une copie par
   routeur (estimé à 1 Go par routeur sur la France, à mesurer).
+
+### Distribution
+
+- Image Docker « France prête à l'emploi » : l'image publiée plus le
+  graphe et l'index d'adresses (environ 6 Go, 3 Go à télécharger
+  d'après un échantillon), en deux couches. À construire sur une machine
+  qui tient l'import (pas une machine gratuite de la CI : 14 Go de
+  disque), avec les mentions ODbL et BAN dans l'image, et à refaire à
+  chaque nouvel extrait (D26).

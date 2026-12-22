@@ -60,12 +60,19 @@ cd crates/routefr-py && maturin build --release
 pip install ../../target/wheels/routefr-*.whl
 ```
 
-**Docker.** L'image contient les quatre programmes ; le serveur en est le
-point d'entrée et écoute sur le port 8080 :
+**Docker.** L'image contient les quatre programmes, sans données ; le
+serveur en est le point d'entrée et écoute sur le port 8080. Elle est
+publiée pour chaque version sur
+[`ghcr.io/robincwlabbe/routefr`](https://github.com/robincwlabbe/routefr/pkgs/container/routefr) (étiquettes `0.1.0`, `0.1`
+et `latest`), pour linux/amd64 et linux/arm64. Les exemples de ce guide
+l'appellent `routefr` :
 
 ```bash
-docker build -t routefr .
+docker pull ghcr.io/robincwlabbe/routefr:0.1.0
+docker tag ghcr.io/robincwlabbe/routefr:0.1.0 routefr
 ```
+
+ou la construisent depuis le dépôt : `docker build -t routefr .`
 
 ## Préparer les données
 
@@ -165,13 +172,20 @@ Mesuré sur un Apple M1 Pro (8 cœurs, 16 Go) ; le détail est dans
 ## Déploiement
 
 **Docker.** L'image ne contient que les programmes (126 Mo) ; les données
-viennent d'un volume :
+viennent d'un volume. Elles peuvent être préparées sur une autre machine,
+qui tient l'import (16 Go pour la France), puis copiées sur le serveur :
+les fichiers sont les mêmes sur x86-64 et ARM.
 
 ```bash
+scp data/graphs/france.graph data/ban/france.geocode serveur:/srv/routefr/
 docker run -d --name routefr --restart unless-stopped -p 8080:8080 \
-    -v /srv/routefr:/data:ro routefr \
+    -v /srv/routefr:/data:ro ghcr.io/robincwlabbe/routefr:0.1.0 \
     /data/france.graph --geocode /data/france.geocode
 ```
+
+Fixer la version de l'image (`0.1.0` plutôt que `latest`) : une version
+qui change le format des fichiers refuse les anciens, et la mise à jour du
+programme se fait alors avec celle des données.
 
 **systemd.** [`deploy/routefr-server.service`](../deploy/routefr-server.service)
 lance le serveur sous un utilisateur dédié, avec ses fichiers dans

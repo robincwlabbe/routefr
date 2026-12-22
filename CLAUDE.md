@@ -25,7 +25,10 @@ transports en commun, profils modifiables à chaque requête.
   (`.github/workflows/ci.yml`) le lance aussi, avec les tests du module
   Python et l'image Docker.
 - `docker build -t routefr .` : image des binaires (serveur en point
-  d'entrée, sur `0.0.0.0:8080`), voir `docs/GUIDE.md`.
+  d'entrée, sur `0.0.0.0:8080`), voir `docs/GUIDE.md`. Un tag `vX.Y.Z`
+  envoyé sur GitHub la publie sur `ghcr.io/robincwlabbe/routefr`, pour
+  amd64 et arm64 (`.github/workflows/release.yml`, procédure dans
+  `CONTRIBUTING.md`).
 - `cargo test -p routefr-core` : tests du cœur seul.
 - `scripts/compare_osrm.sh <extrait.osm.pbf>` : comparaison avec OSRM
   (Docker), résultats dans `data/compare/`. Avec `OSRM_NATIVE=1`, l'OSRM

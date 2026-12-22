@@ -1044,3 +1044,38 @@ personnelle. Ce commit a été construit à part, sur une branche
 orpheline, sans toucher aux branches de développement ; le `main` local
 le suit depuis, et ces branches restent locales.
 
+
+## D26 — Image publiée sur ghcr.io, sans données, pour amd64 et arm64 — adoptée (après P9)
+
+**Registre : GitHub Container Registry** (`ghcr.io/robincwlabbe/routefr`).
+Le dépôt est sur GitHub : la CI publie avec le jeton qu'elle reçoit
+(`GITHUB_TOKEN`), sans compte ni secret à créer, l'image est rattachée au
+dépôt, et une image publique se télécharge sans connexion. Docker Hub
+demanderait un compte de plus et un jeton rangé dans les secrets du
+dépôt.
+
+**Quand : à chaque tag `vX.Y.Z`** (`.github/workflows/release.yml`),
+après avoir vérifié que le tag est la version des crates ; étiquettes
+`X.Y.Z`, `X.Y` et `latest`. Rien n'est publié à chaque envoi sur
+`main` : la CI y construit et teste déjà l'image, sans la publier.
+
+**Deux plateformes, chacune sur sa machine.** linux/amd64, la plupart
+des serveurs, et linux/arm64 (serveurs ARM, Mac). Chaque image est
+compilée sur une machine GitHub de son architecture, gratuite pour un
+dépôt public : compiler du Rust sous émulation (QEMU) serait beaucoup
+plus lent. Les deux sont réunies sous les mêmes étiquettes, puis lancées
+chacune sur sa plateforme. Actions utilisées : celles de Docker
+(`setup-buildx`, `login`, `build-push`, `metadata`), et
+`upload-artifact` / `download-artifact` pour passer les empreintes d'un
+job à l'autre.
+
+**Sans données.** Le graphe et l'index restent dans un volume. Les
+fichiers sont les mêmes sur x86-64 et ARM (écrits en petit-boutiste) :
+on peut préparer le graphe sur une machine qui tient l'import et le
+copier sur le serveur. Une image « France prête à l'emploi » est
+possible (environ 6 Go, 3 Go compressés d'après un échantillon), mais
+ses données seraient figées à la date de l'extrait, le graphe y serait
+diffusé sous ODbL, et une machine gratuite de la CI ne peut pas la
+construire (14 Go de disque, quand l'extrait, le graphe, la BAN et
+l'index en prennent déjà plus de 12). Elle reste une option de la
+feuille de route.

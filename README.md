@@ -50,14 +50,17 @@ curl -X POST -H 'Content-Type: application/json' \
 curl 'http://127.0.0.1:8080/isochrone?point=7.4280,43.7397&minutes=5,10'
 ```
 
-With Docker:
+With Docker, from the image published for each version
+([`ghcr.io/robincwlabbe/routefr`](https://github.com/robincwlabbe/routefr/pkgs/container/routefr), linux/amd64 and
+linux/arm64; it holds the binaries, the data comes from a volume):
 
 ```bash
-docker build -t routefr .
-docker run --rm -v "$PWD/data:/data" --entrypoint routefr-osm routefr \
+docker run --rm -v "$PWD/data:/data" --entrypoint routefr-osm ghcr.io/robincwlabbe/routefr \
     import /data/osm/monaco-latest.osm.pbf /data/graphs/monaco.graph
-docker run --rm -p 8080:8080 -v "$PWD/data:/data" routefr /data/graphs/monaco.graph
+docker run --rm -p 8080:8080 -v "$PWD/data:/data" ghcr.io/robincwlabbe/routefr /data/graphs/monaco.graph
 ```
+
+`docker build -t routefr .` builds the same image from the sources.
 
 From Python (`scripts/setup_py.sh` then `scripts/check_py.sh` build and
 install the module; [uv](https://docs.astral.sh/uv/) needed):

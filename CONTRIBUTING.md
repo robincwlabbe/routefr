@@ -67,6 +67,18 @@ date de l'extrait OSM et la version de routefr. Si la carte est en cause,
 la correction se fait dans OpenStreetMap, et routefr la prendra au
 prochain import.
 
+## Publier une version
+
+1. Mettre la version dans `Cargo.toml` (`[workspace.package]`, que le
+   module Python reprend) et dater sa section dans `CHANGELOG.md`.
+2. Commiter sur `main`, puis poser et envoyer le tag :
+   `git tag v0.1.0 && git push origin v0.1.0`.
+3. Le workflow `.github/workflows/release.yml` vérifie que le tag est la
+   version des crates, construit l'image pour linux/amd64 et linux/arm64,
+   chacune sur une machine de son architecture, la publie sur
+   `ghcr.io/robincwlabbe/routefr` (étiquettes `X.Y.Z`, `X.Y` et
+   `latest`), puis la lance sur chaque plateforme.
+
 ## Licence des contributions
 
 Sauf mention contraire de votre part, toute contribution proposée pour

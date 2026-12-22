@@ -6,7 +6,7 @@ suivent le [versionnage sémantique](https://semver.org/lang/fr/). Le
 journal détaillé, avec les mesures de chaque étape, est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).
 
-## [0.1.0] - non publiée
+## [0.1.0] - 2026-12-22
 
 Première version publique.
 
@@ -37,3 +37,7 @@ Première version publique.
   dans `docs/PERFORMANCES.md`.
 - Image Docker, service systemd, guides d'utilisation, de déploiement et
   des données, CI GitHub Actions.
+- Image publiée sur `ghcr.io/robincwlabbe/routefr` pour linux/amd64 et
+  linux/arm64, à chaque tag de version.
+
+[0.1.0]: https://github.com/robincwlabbe/routefr/releases/tag/v0.1.0

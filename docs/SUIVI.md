@@ -25,7 +25,10 @@
 
 ## Prochaine étape
 
-1. Aucune phase prévue : choisir parmi les options de la feuille de
+1. Version 0.1.0 : envoyer le tag `v0.1.0`, regarder `release.yml`
+   publier l'image (D26), et rendre le paquet public sur GitHub s'il ne
+   l'est pas.
+2. Aucune phase prévue ensuite : choisir parmi les options de la feuille de
    route (« Options, selon le besoin ») et les points ouverts
    ci-dessous, en commençant par Monaco, plus rapide qu'OSRM depuis la
    troncature des virages. Le travail repart de `main`, le commit
@@ -73,6 +76,31 @@ Points ouverts, sans urgence :
   signale.
 
 ## Journal
+
+### 2026-12-22 — Image Docker publiée sur ghcr.io (D26)
+
+**Fait**
+
+- `.github/workflows/release.yml` : à chaque tag `vX.Y.Z`, vérifie que le
+  tag est la version des crates, construit l'image pour linux/amd64 et
+  linux/arm64, chacune sur une machine GitHub de son architecture, la
+  publie sur `ghcr.io/robincwlabbe/routefr` (`X.Y.Z`, `X.Y`, `latest`),
+  puis la télécharge et la lance sur chaque plateforme.
+- Étiquettes OCI dans le `Dockerfile` (titre, description, source,
+  licence) ; README, guide (image publiée, données préparées ailleurs
+  puis copiées, version de l'image à fixer), procédure de version dans
+  `CONTRIBUTING.md`, CHANGELOG daté.
+- L'image « France prête à l'emploi » est écartée pour l'instant et
+  rangée dans les options (D26).
+
+**Validation**
+
+- Syntaxe du workflow vérifiée ; ses commandes shell (comparaison du tag
+  et de la version, réunion des empreintes sous les étiquettes) jouées à
+  blanc.
+- Image construite en local (linux/arm64, 126 Mo), étiquettes présentes,
+  `--help` et les quatre programmes trouvés, comme le fait le job de
+  vérification.
 
 ### 2026-12-22 — P9 : préparation de la publication sur GitHub
 

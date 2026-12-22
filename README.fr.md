@@ -91,6 +91,19 @@ limites réglables (taille des matrices, distance de rattachement, durée des
 isochrones, nombre d'isochrones calculées à la fois…) ; les décisions D20
 et D22 expliquent les choix.
 
+Avec Docker, l'image publiée pour chaque version
+([`ghcr.io/robincwlabbe/routefr`](https://github.com/robincwlabbe/routefr/pkgs/container/routefr), linux/amd64 et
+linux/arm64 ; elle contient les programmes, les données viennent d'un
+volume) :
+
+```bash
+docker run --rm -v "$PWD/data:/data" --entrypoint routefr-osm ghcr.io/robincwlabbe/routefr \
+    import /data/osm/monaco-latest.osm.pbf /data/graphs/monaco.graph
+docker run --rm -p 8080:8080 -v "$PWD/data:/data" ghcr.io/robincwlabbe/routefr /data/graphs/monaco.graph
+```
+
+`docker build -t routefr .` construit la même image depuis les sources.
+
 ## Depuis Python
 
 Le module `routefr` charge un graphe et un index d'adresses dans le
