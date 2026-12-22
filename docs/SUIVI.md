@@ -2,10 +2,9 @@
 
 ## État actuel
 
-- **Phase en cours :** P1 à P9 terminées (P9 : dépôt public
-  <https://github.com/robincwlabbe/routefr>, en attente du premier
-  envoi), avec les correctifs qui ont
-  suivi P6 (état clairsemé D22, virages tronqués comme OSRM, ponts
+- **Phase en cours :** P1 à P9 terminées (P9 : publié le 2026-12-22
+  sur <https://github.com/robincwlabbe/routefr>, CI verte), avec les
+  correctifs qui ont suivi P6 (état clairsemé D22, virages tronqués comme OSRM, ponts
   mobiles) et les ferries (D23 : Corse, îles, bacs). routefr tourne sur
   la France entière : import en 6 à 7 min, serveur prêt en 10 s (6,5 Go,
   7 à 10 Go sous charge), un trajet en 3 ms environ, matrice
@@ -26,9 +25,12 @@
 
 ## Prochaine étape
 
-1. Publication : envoyer la branche locale `publication` (un seul
-   commit, D25) comme `main` du dépôt GitHub, puis regarder la CI
-   passer au premier envoi.
+1. Aucune phase prévue : choisir parmi les options de la feuille de
+   route (« Options, selon le besoin ») et les points ouverts
+   ci-dessous, en commençant par Monaco, plus rapide qu'OSRM depuis la
+   troncature des virages. Le travail repart de `main`, le commit
+   publié ; les branches de développement (p1 à p9) restent locales
+   (D25).
 
 Points ouverts, sans urgence :
 
@@ -153,13 +155,17 @@ des Alpes-Maritimes copiés plutôt que retéléchargés)
   (troncature des virages, voir les points ouverts) : écart médian
   0,82 %, médiane signée −0,76 %, 682 trajets au même itinéraire.
 
-**Écarts avec la feuille de route**
+**Publication**
 
-- La CI n'a pas encore tourné : elle tournera au premier envoi sur
-  GitHub. Sa syntaxe est vérifiée, et ses commandes ont toutes été
-  lancées en local (`maturin build --locked` compris).
-- Le commit de publication attend l'adresse d'auteur de l'utilisateur ;
-  `repository` attend l'URL du dépôt.
+- Dépôt <https://github.com/robincwlabbe/routefr>, compte de
+  l'utilisateur : un seul commit (`abbb4c9`), signé Robin LABBÉ avec
+  l'adresse masquée de GitHub, envoyé comme `main`. Son contenu est
+  celui de la branche locale `p9`, à l'octet près.
+- La première exécution de la CI passe ses quatre étapes : données de
+  test, Rust (format, clippy, tests, documentation), module Python,
+  image Docker.
+- En local, `main` suit `origin/main`, et ce dépôt signe ses commits
+  avec la même adresse masquée.
 
 ### 2026-12-21 — P8 : intégration aux solveurs
 

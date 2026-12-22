@@ -1040,6 +1040,7 @@ serveur y écoute sur `0.0.0.0:8080` ; hors conteneur, il garde
 part d'un seul commit, signé Robin LABBÉ avec l'adresse masquée que
 fournit GitHub (`…@users.noreply.github.com`), plutôt que de
 l'historique de développement, dont les commits portent une adresse
-personnelle. Ce commit est construit à part (branche orpheline
-`publication`), sans toucher aux branches de développement.
+personnelle. Ce commit a été construit à part, sur une branche
+orpheline, sans toucher aux branches de développement ; le `main` local
+le suit depuis, et ces branches restent locales.
 

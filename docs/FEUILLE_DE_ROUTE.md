@@ -119,8 +119,8 @@ France entière.
 - **Validation :** depuis un clone neuf, en suivant seulement la
   documentation, construire Monaco, lancer le serveur, appeler le module
   Python et reproduire un banc ; la CI passe. Fait en local depuis une
-  copie neuve (voir `SUIVI.md`) ; la CI tournera au premier envoi sur
-  GitHub.
+  copie neuve (voir `SUIVI.md`) ; la CI passe sur GitHub depuis le
+  premier envoi.
 
 ## Options, selon le besoin
 
