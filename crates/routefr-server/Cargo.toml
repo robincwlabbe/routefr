@@ -16,11 +16,15 @@ routefr-geocode = { path = "../routefr-geocode" }
 routefr-osm = { path = "../routefr-osm" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync", "time"] }
+
+# One socket option that no safe crate sets (D30).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros"] }
+tokio = { version = "1", features = ["io-util", "macros", "test-util"] }
 tower = { version = "0.5", features = ["util"] }

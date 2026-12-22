@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use routefr_geocode::Geocoder;
 use routefr_osm::RoadGraph;
+#[cfg(target_os = "macos")]
+use routefr_server::patient::PatientListener;
 use routefr_server::{Config, Service, app};
 
 const USAGE: &str = "\
@@ -129,6 +131,8 @@ fn run(args: &[String]) -> Result<()> {
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await?;
         eprintln!("listening on http://{}/", listener.local_addr()?);
+        #[cfg(target_os = "macos")]
+        let listener = PatientListener(listener);
         axum::serve(listener, app(service))
             .with_graceful_shutdown(async {
                 // Without a signal handler, stop at once (Ctrl-C).

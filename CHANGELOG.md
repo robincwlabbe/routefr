@@ -8,9 +8,10 @@ journal détaillé, avec les mesures de chaque étape, est dans
 
 ## [Non publié]
 
-Matrices plus rapides, mêmes réponses à l'octet près. Les graphes de la
-0.2.0 restent valables : rien à réimporter. Le choix est expliqué dans la
-décision D29 de [`docs/DECISIONS.md`](docs/DECISIONS.md).
+Matrices plus rapides, mêmes réponses à l'octet près, et plus de grosses
+réponses coupées sous macOS. Les graphes de la 0.2.0 restent valables :
+rien à réimporter. Les choix sont expliqués dans les décisions D29 et D30
+de [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ### Performances
 
@@ -34,8 +35,18 @@ serveur et la taille des fichiers ne changent pas.
 - **Matrices** : les points sont triés par lieu, puis une même recherche
   sert 4 à 16 points voisins, au lieu d'une recherche par point.
 
+### Corrigé
+
+- **Serveur sous macOS** : une grosse réponse pouvait s'arrêter en route
+  quand le système manquait un instant de mémoire pour le réseau. Le
+  serveur attend maintenant et reprend. Rien ne change sous Linux ni dans
+  l'image Docker.
+
 ### Compromis connus
 
+- Sous macOS, cette correction coûte environ 2 % sur les très grandes
+  matrices (5 000 × 5 000 : 6 à 14 ms) ; le tableau ci-dessus a été mesuré
+  avant elle.
 - Avec un seul thread (`--matrix-threads 1`), une très petite matrice de
   points dispersés est un peu plus lente : 1,7 ms au lieu de 1,3 en
   10 × 10. L'équilibre est vers 50 points.

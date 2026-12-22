@@ -73,12 +73,26 @@ Points ouverts, sans urgence :
 - **Module Python :** une roue par version de Python (pas d'ABI
   stable) ; ses tests tournent sur Monaco et la BAN des Alpes-Maritimes,
   que la CI télécharge (au plus une fois par semaine).
-- **Réponse coupée :** sous macOS, une grosse réponse s'arrête parfois en
-  route (P5, P6, essais de la 0.2.0). Cause : le système manque un instant
-  de mémoire pour le réseau et refuse l'envoi (`ENOBUFS`) ; hyper ferme
-  alors la connexion. Le client le voit, la taille étant annoncée d'avance.
 
 ## Journal
+
+### 2026-12-23 — Réponses coupées sous macOS (D30)
+
+**Fait** : quand macOS manque un instant de mémoire pour le réseau, le
+serveur attend et réécrit au lieu de fermer la connexion
+(`routefr-server/src/patient.rs`). Rien ne change sous Linux ni dans
+l'image Docker.
+
+**Mesuré** (Île-de-France, matrices 5 000 × 5 000, 4 clients, une écriture
+sur 60 refusée exprès) : 17 réponses coupées sur 43 avant, aucune sur 36
+après, toutes au contenu exact. Réécrire sans limiter la taille des
+écritures donnait 22 réponses fausses sur 43, à la bonne taille : D30
+explique pourquoi. Coût sans refus : environ 2 % sur les matrices
+5 000 × 5 000, rien de mesurable sur les trajets et les petites matrices.
+
+**Limite** : le vrai refus de macOS n'est pas réapparu pendant ces essais
+(343 grosses réponses de l'ancien serveur, aucune coupée). Si une réponse
+coupée se présente encore, partir de D30.
 
 ### 2026-12-22 — Matrices : une recherche pour plusieurs points voisins (D29)
 
@@ -113,7 +127,7 @@ format des fichiers, ni la bibliothèque ne changent.
   tailles de paquets ; `scripts/check.sh` ; 11 tests du module Python.
 - Pas de mesure sur un processeur x86-64.
 
-**Trouvé en chemin** : la cause des réponses coupées (points ouverts). Au
+**Trouvé en chemin** : la cause des réponses coupées, corrigée par D30. Au
 premier passage sur la France, une réponse de 200 Mo s'est arrêtée à 100 Mo ;
 le passage suivant était complet.
 

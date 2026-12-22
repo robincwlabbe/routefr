@@ -612,7 +612,7 @@ Dijkstra borné reste la méthode par défaut :
   pour les limites longues sur un graphe régional, les deux méthodes
   donnant exactement le même résultat.
 
-## D20 — API HTTP : axum, un graphe par processus, une réserve de routeurs — adoptée
+## D20 — API HTTP : axum, un graphe par processus, une réserve de routeurs — adoptée (écritures sous macOS en D30)
 
 **Dépendances** (crate `routefr-server` seulement ; le cœur et
 `routefr-osm` n'en ont pas de nouvelle, D11 tient) :
@@ -1266,3 +1266,64 @@ processeur x86-64.
 
 **Vérification.** Sur 1 000 graphes aléatoires, chaque matrice est comparée
 au Dijkstra de référence, et recalculée avec d'autres tailles de paquets.
+
+## D30 — Réponses coupées sous macOS : attendre et réécrire, sans rien doubler — adoptée
+
+**Constat.** Une grosse réponse s'arrêtait parfois en route (P5, P6, essais
+de la 0.2.0 et de D29 ; au plus fort, 3 réponses de 200 Mo sur 80, avec 4
+clients à la fois). macOS refuse une écriture sur une connexion quand il
+ne trouve pas, à cet instant, de mémoire où la copier (`ENOBUFS`). hyper
+prend toute écriture ratée pour la fin de la connexion et la ferme. Le
+client le voit, la taille étant annoncée d'avance, mais doit redemander.
+
+**Le piège.** Attendre puis réécrire ne suffit pas. macOS copie une longue
+écriture en plusieurs morceaux ; si la mémoire manque au deuxième, le
+premier est déjà parti, mais l'appel répond seulement `ENOBUFS`. Réécrire
+le tout enverrait ce morceau deux fois : la réponse aurait la bonne taille
+et un contenu faux, ce qui est pire qu'une coupure.
+
+**Choix** (`routefr-server/src/patient.rs`). Sous macOS, le serveur n'écrit
+jamais plus que ce que le noyau prend en entier ou pas du tout ; une
+écriture refusée est alors refaite 2 ms plus tard sans risque. Après 30 s
+de refus continus, la connexion est abandonnée. La longueur sûre vient de
+deux règles lues dans le code publié du noyau (`sosend`, dans XNU) :
+
+- une écriture ne commence que si le tampon a de la place pour elle
+  entière, ou pour `SO_SNDLOWAT` octets (2 048 par défaut) ;
+- un morceau fait 64 Ko, ou toute la place libre.
+
+Le serveur relève donc `SO_SNDLOWAT` à 64 Ko et écrit par 64 Ko au plus.
+Si le système accorde moins, il écrit moins à la fois.
+
+Linux signale un manque de mémoire comme un tampon plein, ce que tokio
+attend déjà : rien ne change sous Linux, ni dans l'image Docker.
+
+**Dépendance et `unsafe`.** Aucune bibliothèque sûre ne règle
+`SO_SNDLOWAT`. `libc`, déjà compilée par tokio, devient une dépendance
+directe, sous macOS seulement, et la fonction qui règle l'option contient
+les deux seuls appels `unsafe` du projet (`setsockopt`, `getsockopt`) ; la
+règle `unsafe_code = "deny"` reste en place partout ailleurs. tokio reçoit
+sa fonction `time`, et `test-util` pour les tests.
+
+**Mesuré** (Île-de-France, écritures refusées exprès, une sur 60, sur le
+modèle du noyau ; matrices 5 000 × 5 000, 4 clients) :
+
+| | complètes | coupées | fausses |
+|---|---|---|---|
+| avant | 26 | 17 | 0 |
+| attendre et réécrire, sans limite de taille | 16 | 5 | 22 |
+| choix retenu | 36 | 0 | 0 |
+
+**Écarté.** Des écritures de 2 048 octets, sûres sans aucun réglage : la
+boucle locale tombe de 6 à 1,1 Go/s, soit environ 0,15 s de plus sur une
+réponse de 200 Mo (5 Go/s par 64 Ko).
+
+**Compromis et limites.**
+
+- Sous macOS, une matrice 5 000 × 5 000 prend environ 2 % de plus (618 →
+  632 ms en JSON, 247 → 254 ms en binaire). Pas d'effet mesurable sur les
+  trajets ni sur les matrices jusqu'à 100 × 100.
+- Le vrai refus du noyau n'a pas pu être provoqué le jour du correctif (0
+  sur 343 grosses réponses avec l'ancien serveur) : la preuve repose sur
+  des refus simulés et sur la lecture du code du noyau, dont la version
+  publiée peut différer de celle de la machine.

@@ -31,6 +31,8 @@
 //! them at most `isochrones` isochrones, the longest requests and the
 //! largest in memory, so that they leave routers to routes and matrices.
 
+pub mod patient;
+
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
