@@ -145,8 +145,31 @@ France entière.
 
 ### Vitesses par tranche horaire
 
-- Il faut une source de vitesses : OSM n'en a pas (données commerciales,
-  traces GPS maison, ou règles par type de route).
+Mis de côté le 2026-12-22 ; la recherche de données est gardée ici.
+
+- Il faut une source de vitesses : OSM n'en a pas. Recherche du 2026-12-22 :
+  aucun jeu ouvert ne donne la vitesse aux heures de pointe, route par
+  route, sur toute la France, et le distancier de l'Insee (Metric-OSRM)
+  calcule des temps sans congestion. Les données ci-dessous permettent de
+  l'estimer (tailles et licences lues sur les fiches, rien n'est encore
+  téléchargé).
+
+  | source | contenu | taille, licence |
+  |---|---|---|
+  | [enquête mobilité des personnes 2018-2019](https://www.data.gouv.fr/datasets/donnees-detaillees-de-lenquete-mobilite-des-personnes-2018-2019) | 45 169 déplacements du quotidien : heures de départ et d'arrivée, distance, mode, type de commune, vacances scolaires | 5,9 Mo (version de 2024 sur le [site du SDES](https://www.statistiques.developpement-durable.gouv.fr/resultats-detailles-de-lenquete-mobilite-des-personnes-de-2019) : 6,6 Mo), Licence Ouverte |
+  | [trafic en temps réel de Rennes Métropole](https://www.data.gouv.fr/datasets/etat-du-trafic-en-temps-reel) | vitesse moyenne mesurée sur 2 859 tronçons, avec leur classe et leur vitesse limite ; pas d'historique public | à relever, ODbL |
+  | [réseau routier national non concédé](https://www.data.gouv.fr/datasets/etat-de-circulation-en-temps-reel-sur-le-reseau-national-routier-non-concede) | vitesses et débits par station de comptage, toutes les 6 minutes | à relever, Licence Ouverte |
+  | [trafic moyen journalier du réseau national](https://www.data.gouv.fr/datasets/trafic-moyen-journalier-annuel-sur-le-reseau-routier-national) | véhicules par jour et part de poids lourds, par section, 2024 | 2,3 Mo, Licence Ouverte |
+  | [recensement 2022, mobilités professionnelles](https://www.insee.fr/fr/statistiques/8589904) | un actif par ligne : communes de résidence et de travail, mode de transport, poids | 66 Mo |
+
+- Trois étapes, chacune utile seule : (1) un coefficient de pointe par type
+  de territoire, tiré de l'enquête ; (2) sa répartition par classe de
+  route, calée sur les vitesses mesurées à Rennes et sur le réseau
+  national, hors vacances scolaires ; (3) si l'écart reste trop fort, un
+  modèle de trafic : les actifs qui prennent la voiture, répartis sur les
+  routes par routefr, ralentissent celles qui saturent, et les comptages
+  servent à le caler. Des temps mesurés ailleurs (Bordeaux, Nantes)
+  servent à vérifier, jamais à caler.
 - Une contraction par tranche multiplie le temps d'import et le fichier par
   le nombre de tranches : tenable pour 4 à 6 tranches, pas pour 24 sur la
   France avec 16 Go.

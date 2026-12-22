@@ -4,9 +4,10 @@ Ce rapport rassemble les mesures de routefr et sa comparaison avec OSRM,
 le moteur de routage libre de référence, sur les mêmes extraits
 d'OpenStreetMap. Chaque mesure se refait avec les scripts du dépôt ; le
 détail, étape par étape, est dans le journal de [`SUIVI.md`](SUIVI.md).
-Les chiffres de routefr sont ceux de la version 0.2.0 ; ceux de la 0.1.0
-et les écarts entre les deux sont dans le
-[`CHANGELOG`](../CHANGELOG.md).
+Les chiffres de routefr sont ceux de la version 0.2.0, sauf les matrices :
+elles sont mesurées avec la méthode de la décision
+[D29](DECISIONS.md), qui viendra avec la version suivante. Les écarts
+d'une version à l'autre sont dans le [`CHANGELOG`](../CHANGELOG.md).
 
 **En bref, sur la France entière :**
 
@@ -18,12 +19,12 @@ et les écarts entre les deux sont dans le
 | mémoire en service | 3,9 Go au repos, 4 à 6,8 Go sous charge | 5,0 Go |
 | trajet avec géométrie, médiane / p99 | 0,85 / 1,45 ms | 5,16 / 9,57 ms |
 | trajet sans géométrie, médiane / p99 | 0,29 / 0,39 ms | 2,35 / 3,86 ms |
-| matrice 1 000 × 1 000 par HTTP (JSON) | 69 ms (50 ms en binaire) | 2,16 s |
-| matrice 5 000 × 5 000 par HTTP (JSON) | 0,99 s (0,54 s en binaire) | 21,9 s |
+| matrice 1 000 × 1 000 par HTTP (JSON) | 52 ms (37 ms en binaire) | 2,16 s |
+| matrice 5 000 × 5 000 par HTTP (JSON) | 0,83 s (0,43 s en binaire) | 21,9 s |
 | écart de temps sur 1 000 trajets : médiane, p95, max | 0,02 %, 0,07 %, 0,39 % | (référence) |
 | trajets au même itinéraire (≥ 99,9 % partagé) | 890 sur 1 000 | |
 
-routefr calcule les matrices 22 à 31 fois plus vite qu'OSRM en JSON, plus
+routefr calcule les matrices 26 à 42 fois plus vite qu'OSRM en JSON, plus
 encore en binaire, répond aux trajets 6 à 8 fois plus vite (médianes), et
 trouve presque partout les mêmes temps. Les deux démarrent en 3 s
 environ ; routefr tient au repos avec moins de mémoire.
@@ -200,24 +201,24 @@ réponse ; meilleur de 3)
 
 | France | 100 × 100 | 1 000 × 1 000 | 5 000 × 5 000 |
 |---|---|---|---|
-| routefr, 1 thread, JSON | 17 ms | 238 ms | 2,40 s |
-| routefr, 1 thread, binaire | 17 ms | 229 ms | 1,97 s |
-| routefr, 8 threads, JSON | 5 ms | 69 ms | 0,99 s |
-| routefr, 8 threads, binaire | 5 ms | 50 ms | 0,54 s |
+| routefr, 1 thread, JSON | 16 ms | 164 ms | 1,31 s |
+| routefr, 1 thread, binaire | 15 ms | 143 ms | 0,91 s |
+| routefr, 8 threads, JSON | 5 ms | 52 ms | 0,83 s |
+| routefr, 8 threads, binaire | 5 ms | 37 ms | 0,43 s |
 | OSRM `table`, JSON | 153 ms | 2,16 s | 21,9 s |
 
 | Île-de-France | 100 × 100 | 1 000 × 1 000 | 5 000 × 5 000 |
 |---|---|---|---|
-| routefr, 1 thread, JSON | 8 ms | 131 ms | 1,60 s |
-| routefr, 8 threads, JSON | 3 ms | 49 ms | 0,72 s |
-| routefr, 8 threads, binaire | 3 ms | 31 ms | 0,35 s |
+| routefr, 1 thread, JSON | 6 ms | 66 ms | 0,90 s |
+| routefr, 8 threads, JSON | 3 ms | 37 ms | 0,62 s |
+| routefr, 8 threads, binaire | 2 ms | 22 ms | 0,25 s |
 | OSRM `table`, JSON | 64 ms | 1,09 s | 18,1 s |
 
 - Le JSON coûte cher sur les grandes matrices (5 000 × 5 000 : 398 Mo de
   réponse) ; le format binaire (D6) donne deux tableaux de `u32`.
 - **Depuis Python**, le module calcule la matrice dans le processus, sans
-  HTTP : en Île-de-France, 100² en 2,2 ms, 1 000² en 25,5 ms, 5 000² en
-  287 ms (meilleurs temps), rendus en tableaux numpy sans copie.
+  HTTP : en Île-de-France, 100² en 1,7 ms, 1 000² en 16,3 ms, 5 000² en
+  166 ms (meilleurs temps), rendus en tableaux numpy sans copie.
 
 **Valeurs contre OSRM `aligned`** (France, 1 000 × 1 000 sans la
 diagonale)

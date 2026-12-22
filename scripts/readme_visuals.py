@@ -51,8 +51,8 @@ FONT = "system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 # docs/PERFORMANCES.md, France: end-to-end HTTP matrices (best of 3), in ms.
 MATRICES = [  # (size, routefr 8 threads JSON, OSRM table JSON)
     (100, 5, 153),
-    (1000, 69, 2160),
-    (5000, 988, 21900),
+    (1000, 52, 2160),
+    (5000, 830, 21900),
 ]
 # docs/PERFORMANCES.md, France: one route at a time, median / p99, in ms.
 ROUTES = [  # (kind, stat, routefr, OSRM)

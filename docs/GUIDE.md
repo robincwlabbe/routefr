@@ -160,7 +160,7 @@ Mesuré sur un Apple M1 Pro (8 cœurs, 16 Go) ; le détail est dans
   d'adresses et des isochrones longues en nombre. 8 Go devraient convenir
   à un usage plus léger (4,8 Go au repos avec l'index), ce qui n'a pas été
   essayé. 8 cœurs donnent environ 6 800 trajets par seconde et une matrice
-  1 000 × 1 000 en 0,07 s. Les matrices et le géocodage par lots profitent
+  1 000 × 1 000 en 0,05 s. Les matrices et le géocodage par lots profitent
   de chaque cœur de plus.
 - **Pour importer la France** : 16 Go suffisent (13,6 Go au plus mesurés,
   dont une partie compressée par macOS). L'import peut se faire sur une

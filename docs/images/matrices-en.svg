@@ -17,17 +17,17 @@
 <path d="M28.0,200.0 h162.0 a4.0,4.0 0 0 1 4.0,4.0 v14.0 a4.0,4.0 0 0 1 -4.0,4.0 h-162.0 z" fill="#f47230"/>
 <text x="200.0" y="216.0" font-size="13" fill="#191919" font-weight="400" text-anchor="start">153 ms</text>
 <text x="292.0" y="132.0" font-size="15" fill="#191919" font-weight="600" text-anchor="start">1,000 × 1,000</text>
-<text x="292.0" y="153.0" font-size="13" fill="#666666" font-weight="400" text-anchor="start">31× faster</text>
+<text x="292.0" y="153.0" font-size="13" fill="#666666" font-weight="400" text-anchor="start">42× faster</text>
 <line x1="292.0" y1="166" x2="292.0" y2="228" stroke="#c2c2c2"/>
-<path d="M292.0,170.0 h2.7 a2.651388888888889,2.651388888888889 0 0 1 2.651388888888889,2.651388888888889 v16.7 a2.651388888888889,2.651388888888889 0 0 1 -2.651388888888889,2.651388888888889 h-2.7 z" fill="#257de0"/>
-<text x="303.3" y="186.0" font-size="13" fill="#191919" font-weight="400" text-anchor="start">69 ms</text>
+<path d="M292.0,170.0 h2.0 a1.9981481481481482,1.9981481481481482 0 0 1 1.9981481481481482,1.9981481481481482 v18.0 a1.9981481481481482,1.9981481481481482 0 0 1 -1.9981481481481482,1.9981481481481482 h-2.0 z" fill="#257de0"/>
+<text x="302.0" y="186.0" font-size="13" fill="#191919" font-weight="400" text-anchor="start">52 ms</text>
 <path d="M292.0,200.0 h162.0 a4.0,4.0 0 0 1 4.0,4.0 v14.0 a4.0,4.0 0 0 1 -4.0,4.0 h-162.0 z" fill="#f47230"/>
 <text x="464.0" y="216.0" font-size="13" fill="#191919" font-weight="400" text-anchor="start">2.16 s</text>
 <text x="556.0" y="132.0" font-size="15" fill="#191919" font-weight="600" text-anchor="start">5,000 × 5,000</text>
-<text x="556.0" y="153.0" font-size="13" fill="#666666" font-weight="400" text-anchor="start">22× faster</text>
+<text x="556.0" y="153.0" font-size="13" fill="#666666" font-weight="400" text-anchor="start">26× faster</text>
 <line x1="556.0" y1="166" x2="556.0" y2="228" stroke="#c2c2c2"/>
-<path d="M556.0,170.0 h3.7 a3.744474885844749,3.744474885844749 0 0 1 3.744474885844749,3.744474885844749 v14.5 a3.744474885844749,3.744474885844749 0 0 1 -3.744474885844749,3.744474885844749 h-3.7 z" fill="#257de0"/>
-<text x="569.5" y="186.0" font-size="13" fill="#191919" font-weight="400" text-anchor="start">988 ms</text>
+<path d="M556.0,170.0 h3.1 a3.145662100456621,3.145662100456621 0 0 1 3.145662100456621,3.145662100456621 v15.7 a3.145662100456621,3.145662100456621 0 0 1 -3.145662100456621,3.145662100456621 h-3.1 z" fill="#257de0"/>
+<text x="568.3" y="186.0" font-size="13" fill="#191919" font-weight="400" text-anchor="start">830 ms</text>
 <path d="M556.0,200.0 h162.0 a4.0,4.0 0 0 1 4.0,4.0 v14.0 a4.0,4.0 0 0 1 -4.0,4.0 h-162.0 z" fill="#f47230"/>
 <text x="728.0" y="216.0" font-size="13" fill="#191919" font-weight="400" text-anchor="start">21.9 s</text>
 </g>

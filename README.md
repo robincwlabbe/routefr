@@ -9,8 +9,8 @@ Corsica), built to feed optimisation problems: travel time and distance
 matrices first, then A → B routes, isochrones and geocoding on the French
 national address database (Base Adresse Nationale, BAN).
 
-- **Matrices**: 1,000 × 1,000 over all of France in 0.05 to 0.07 s over
-  HTTP on 8 cores, 22 to 31 times faster than OSRM's `table`, with a
+- **Matrices**: 1,000 × 1,000 over all of France in 0.04 to 0.05 s over
+  HTTP on 8 cores, 26 to 42 times faster than OSRM's `table`, with a
   median time gap of 0.02 % to OSRM. From Python, matrices come back as
   numpy arrays, computed in process.
 - **Routes**: under 1 ms (median) with geometry across France; turn costs
@@ -40,7 +40,7 @@ national address database (Base Adresse Nationale, BAN).
 in process in 2 ms, and the routes of three vans solved by PyVRP in 10 s
 ([`tournees.py`](crates/routefr-py/examples/tournees.py)).*
 
-![Matrices: routefr 5 ms against 153 ms for OSRM at 100 × 100, 69 ms against 2.16 s at 1,000 × 1,000, 988 ms against 21.9 s at 5,000 × 5,000](docs/images/matrices-en.svg)
+![Matrices: routefr 5 ms against 153 ms for OSRM at 100 × 100, 52 ms against 2.16 s at 1,000 × 1,000, 830 ms against 21.9 s at 5,000 × 5,000](docs/images/matrices-en.svg)
 
 ![Travel time gap to OSRM on 1,000 routes across France: median −0.01 %, 95 % within 0.07 %, largest 0.39 %](docs/images/accuracy-en.svg)
 

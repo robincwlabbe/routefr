@@ -36,7 +36,7 @@ calculée dans le processus en 2 ms, et les tournées de trois camionnettes
 résolues par PyVRP en 10 s
 ([`tournees.py`](crates/routefr-py/examples/tournees.py)).*
 
-![Matrices : routefr 5 ms contre 153 ms pour OSRM en 100 × 100, 69 ms contre 2,16 s en 1 000 × 1 000, 988 ms contre 21,9 s en 5 000 × 5 000](docs/images/matrices-fr.svg)
+![Matrices : routefr 5 ms contre 153 ms pour OSRM en 100 × 100, 52 ms contre 2,16 s en 1 000 × 1 000, 830 ms contre 21,9 s en 5 000 × 5 000](docs/images/matrices-fr.svg)
 
 ![Écart de temps avec OSRM sur 1 000 trajets en France : médiane −0,01 %, 95 % à moins de 0,07 %, au plus 0,39 %](docs/images/accuracy-fr.svg)
 

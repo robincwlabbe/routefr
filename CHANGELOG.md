@@ -6,6 +6,40 @@ suivent le [versionnage sémantique](https://semver.org/lang/fr/). Le
 journal détaillé, avec les mesures de chaque étape, est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).
 
+## [Non publié]
+
+Matrices plus rapides, mêmes réponses à l'octet près. Les graphes de la
+0.2.0 restent valables : rien à réimporter. Le choix est expliqué dans la
+décision D29 de [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+### Performances
+
+France, mêmes points et même machine que pour la 0.2.0, 8 threads, un
+client, par HTTP ; médianes, sauf 5 000 × 5 000 (meilleur de 2) :
+
+| | 0.2.0 | nouveau | gain |
+|---|---|---|---|
+| matrice 10 × 10, JSON | 1,6 ms | 1,1 ms | × 1,5 |
+| matrice 100 × 100, JSON | 4,9 ms | 5,0 ms | aucun |
+| matrice 1 000 × 1 000, JSON / binaire | 69 / 50 ms | 56 / 39 ms | × 1,2 / × 1,3 |
+| matrice 5 000 × 5 000, JSON / binaire | 0,86 / 0,49 s | 0,65 / 0,29 s | × 1,3 / × 1,7 |
+
+En Île-de-France : 1 000 × 1 000 en binaire, 31 → 21 ms ; 5 000 × 5 000,
+341 → 239 ms. Depuis Python, 5 000 × 5 000 : 287 → 166 ms. Le gain est plus
+fort quand les points sont proches les uns des autres. La mémoire du
+serveur et la taille des fichiers ne changent pas.
+
+### Changé
+
+- **Matrices** : les points sont triés par lieu, puis une même recherche
+  sert 4 à 16 points voisins, au lieu d'une recherche par point.
+
+### Compromis connus
+
+- Avec un seul thread (`--matrix-threads 1`), une très petite matrice de
+  points dispersés est un peu plus lente : 1,7 ms au lieu de 1,3 en
+  10 × 10. L'équilibre est vers 50 points.
+
 ## [0.2.0] - 2026-12-22
 
 Version de performance : les mêmes réponses, plus vite et avec moins de

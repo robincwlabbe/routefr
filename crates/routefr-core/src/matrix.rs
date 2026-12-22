@@ -1,38 +1,59 @@
 //! Many-to-many cost matrices on a contraction hierarchy: the bucket
-//! algorithm.
+//! algorithm, for several neighboring points at a time.
 //!
 //! Every target runs a backward upward search (along the edges that enter
-//! each node from higher ranks) and leaves, at every node it settles, an
+//! each node from higher ranks) and leaves, at every node it reaches, an
 //! entry `(target, cost from the node to the target)` in that node's
 //! *bucket*. Every source then runs a forward upward search: at every node
-//! it settles, the bucket entries give a cost to each of their targets
+//! it reaches, the bucket entries give a cost to each of their targets
 //! through that node. A cell is the cheapest of these, as the meeting node
 //! of a bidirectional query (see [`crate::ch`]).
 //!
-//! Searches run until their queue is empty: upward search spaces are small.
-//! They *stall on demand*: a node reached at cost `d` while an edge from a
-//! higher-ranked node already reached gives it a strictly lower cost is not
-//! the meeting node of any cheapest path, so it is neither expanded nor used
-//! (no bucket entry, no bucket scan). Strictly lower: a node reached at its
-//! true cost is never stalled, so ties between paths do not change results.
+//! Points close to each other climb through nearly the same nodes. They are
+//! sorted by place, then taken 4 to 16 at a time: one search carries a cost
+//! for each of them, in one *lane* each, and reads each bucket once for all
+//! of them.
+//!
+//! A node reached at cost `d` while an edge from a higher-ranked node also
+//! reached gives it a strictly lower cost is not the meeting node of any
+//! cheapest path, so it is neither climbed from nor used (no bucket entry,
+//! no bucket scan). Strictly lower: a node reached at its true cost is never
+//! dropped, so ties between paths do not change results.
 //!
 //! One row or one column gives one-to-many and many-to-one. Sources (rows)
 //! and targets (columns) are each a set of nodes with a starting cost, as
 //! in [`crate::dijkstra::shortest_path`]. Searches are spread over threads.
 
-use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::ch::{ContractionHierarchy, INFINITY, Weight, pack_cost, unpack};
+use crate::ch::{ContractionHierarchy, HalfEdge, INFINITY, Weight, pack_cost, unpack};
 use crate::dijkstra::Cost;
 use crate::graph::NodeId;
 use crate::id_map::IdMap;
 
-/// Rows (or columns) a thread takes at a time.
-const BLOCK: usize = 16;
+/// How many points are searched together, among `points` of them: 4, 8 or
+/// 16. The more points, the closer the neighbors, and the more nodes their
+/// searches share; and few points in wide blocks would leave threads idle.
+fn width(points: usize) -> usize {
+    match points {
+        0..50 => 4,
+        50..500 => 8,
+        _ => 16,
+    }
+}
+
+/// Up to this many lanes, a bucket is read once per lane.
+const FEW: usize = 3;
+
+/// One cost per point searched together; `INFINITY` where a point does not
+/// reach.
+type Lanes<const K: usize> = [Weight; K];
+
+/// Where a point starts: nodes, each with a cost.
+type Starts<'a> = &'a [(NodeId, Cost)];
 
 /// Costs from each source (row) to each target (column).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,33 +166,92 @@ pub fn many_to_many<S>(
 where
     S: AsRef<[(NodeId, Cost)]> + Sync,
 {
+    let widths = (width(sources.len()), width(targets.len()));
+    with_widths(ch, sources, targets, threads, widths)
+}
+
+/// [`many_to_many`], with the [`width`] of the searches from the sources and
+/// from the targets.
+fn with_widths<S>(
+    ch: &ContractionHierarchy,
+    sources: &[S],
+    targets: &[S],
+    threads: usize,
+    widths: (usize, usize),
+) -> CostMatrix
+where
+    S: AsRef<[(NodeId, Cost)]> + Sync,
+{
     let mut matrix = CostMatrix::new(sources.len(), targets.len());
     if sources.is_empty() || targets.is_empty() {
         return matrix;
     }
-    // No more threads than there are blocks to hand out.
-    let useful = |n: usize| threads.clamp(1, n.div_ceil(BLOCK));
-    let buckets = Buckets::new(ch, targets, useful(targets.len()));
-
-    // Rows, in blocks handed out to the threads as they ask.
-    let cols = targets.len();
-    {
-        let blocks = Mutex::new(matrix.weights.chunks_mut(cols * BLOCK).enumerate());
-        on_threads(useful(sources.len()), |_| {
-            let mut search = UpwardSearch::new();
-            loop {
-                let next = blocks.lock().expect("no thread panics").next();
-                let Some((b, block)) = next else { break };
-                for (k, row) in block.chunks_mut(cols).enumerate() {
-                    let source = sources[b * BLOCK + k].as_ref();
-                    search.run(ch, source, Direction::Forward, |p, d| {
-                        buckets.scan(p, d, row);
-                    });
-                }
-            }
-        });
+    let (rows, sources) = by_place(sources);
+    let (cols, targets) = by_place(targets);
+    let buckets = match widths.1 {
+        4 => Buckets::new::<4>(ch, &targets, threads),
+        8 => Buckets::new::<8>(ch, &targets, threads),
+        _ => Buckets::new::<16>(ch, &targets, threads),
+    };
+    // The rows of the matrix, in the order of the sources.
+    let mut in_place: Vec<_> = matrix.weights.chunks_mut(targets.len()).map(Some).collect();
+    let mut rows: Vec<&mut [Weight]> = rows
+        .iter()
+        .map(|&i| in_place[i as usize].take().expect("each row once"))
+        .collect();
+    match widths.0 {
+        4 => fill::<4>(ch, &sources, &buckets, &mut rows, &cols, threads),
+        8 => fill::<8>(ch, &sources, &buckets, &mut rows, &cols, threads),
+        _ => fill::<16>(ch, &sources, &buckets, &mut rows, &cols, threads),
     }
     matrix
+}
+
+/// The points sorted by place, and the index each had. Places are read from
+/// node ids: an import gives neighbors close ids, and with other ids the
+/// matrix is the same, only slower.
+fn by_place<S: AsRef<[(NodeId, Cost)]>>(points: &[S]) -> (Vec<u32>, Vec<Starts<'_>>) {
+    let mut order: Vec<u32> = (0..points.len() as u32).collect();
+    let node = |&i: &u32| points[i as usize].as_ref().iter().map(|&(v, _)| v).min();
+    order.sort_by_cached_key(node);
+    let sorted = order.iter().map(|&i| points[i as usize].as_ref()).collect();
+    (order, sorted)
+}
+
+/// Computes `rows`, one per source: the cell of target `t` goes to column
+/// `cols[t]`.
+fn fill<const K: usize>(
+    ch: &ContractionHierarchy,
+    sources: &[Starts],
+    buckets: &Buckets,
+    rows: &mut [&mut [Weight]],
+    cols: &[u32],
+    threads: usize,
+) {
+    // Blocks of rows, handed out to the threads as they ask.
+    let blocks = Mutex::new(sources.chunks(K).zip(rows.chunks_mut(K)));
+    on_threads(useful_threads::<K>(threads, sources.len()), |_| {
+        let mut search = SharedSearch::<K>::new();
+        let mut cells = vec![[INFINITY; K]; cols.len()];
+        loop {
+            let next = blocks.lock().expect("no thread panics").next();
+            let Some((sources, rows)) = next else { break };
+            cells.fill([INFINITY; K]);
+            search.run(ch, sources, Direction::Forward, |p, costs| {
+                buckets.scan(p, costs, &mut cells);
+            });
+            for (lane, row) in rows.iter_mut().enumerate() {
+                for (cell, &col) in cells.iter().zip(cols) {
+                    row[col as usize] = cell[lane];
+                }
+            }
+        }
+    });
+}
+
+/// No more threads than there are blocks of `K` points to hand out.
+fn useful_threads<const K: usize>(threads: usize, points: usize) -> usize {
+    threads.clamp(1, points.div_ceil(K))
 }
 
 /// Bucket entries: (position, target, cost from the position to the
@@ -199,31 +279,28 @@ struct Shard {
 }
 
 impl Buckets {
-    fn new<S>(ch: &ContractionHierarchy, targets: &[S], threads: usize) -> Self
-    where
-        S: AsRef<[(NodeId, Cost)]> + Sync,
-    {
-        // Positions settled for the targets, a block of targets at a time,
+    fn new<const K: usize>(ch: &ContractionHierarchy, targets: &[Starts], threads: usize) -> Self {
+        // Positions reached from the targets, a block of targets at a time,
         // each block's split by shard.
+        let threads = useful_threads::<K>(threads, targets.len());
         let next = AtomicUsize::new(0);
-        let blocks = targets.len().div_ceil(BLOCK);
         let search_blocks = || {
-            let mut search = UpwardSearch::new();
+            let mut search = SharedSearch::<K>::new();
             let mut mine: Vec<(usize, Vec<Entries>)> = Vec::new();
             loop {
                 let b = next.fetch_add(1, Ordering::Relaxed);
-                if b >= blocks {
+                let Some(block) = targets.chunks(K).nth(b) else {
                     return mine;
-                }
+                };
                 let mut entries = vec![Entries::new(); threads];
-                let first = b * BLOCK;
-                let block = &targets[first..(first + BLOCK).min(targets.len())];
-                for (k, starts) in block.iter().enumerate() {
-                    let (t, starts) = (first + k, starts.as_ref());
-                    search.run(ch, starts, Direction::Backward, |p, d| {
-                        entries[p as usize % threads].push((p, t as u32, d));
-                    });
-                }
+                search.run(ch, block, Direction::Backward, |p, costs| {
+                    let shard = &mut entries[p as usize % threads];
+                    for (lane, &d) in costs.iter().enumerate() {
+                        if d != INFINITY {
+                            shard.push((p, (b * K + lane) as u32, d));
+                        }
+                    }
+                });
                 mine.push((b, entries));
             }
         };
@@ -239,18 +316,26 @@ impl Buckets {
         Self { shards }
     }
 
-    /// Improves `row` with the paths through `p`, reached at cost `d`.
-    fn scan(&self, p: u32, d: Weight, row: &mut [Weight]) {
+    /// Improves the cells of each target with the paths through `p`, reached
+    /// at `costs`.
+    fn scan<const K: usize>(&self, p: u32, costs: &Lanes<K>, cells: &mut [Lanes<K>]) {
         let shard = &self.shards[p as usize % self.shards.len()];
         let Some(b) = shard.bucket.get(p) else { return };
         let range = shard.first[b as usize] as usize..shard.first[b as usize + 1] as usize;
         let entries = shard.targets[range.clone()]
             .iter()
             .zip(&shard.weights[range]);
-        for (&t, &w) in entries {
-            let cell = &mut row[t as usize];
-            if d + w < *cell {
-                *cell = d + w;
+        // Whole lanes at once are worth it only when several reach `p`.
+        if costs.iter().filter(|&&d| d != INFINITY).count() > FEW {
+            for (&t, &w) in entries {
+                improve(&mut cells[t as usize], costs, w);
+            }
+        } else {
+            for (lane, &d) in costs.iter().enumerate().filter(|&(_, &d)| d != INFINITY) {
+                for (&t, &w) in entries.clone() {
+                    let cell = &mut cells[t as usize][lane];
+                    *cell = (*cell).min(d + w);
+                }
             }
         }
     }
@@ -309,80 +394,115 @@ fn on_threads<R: Send>(threads: usize, work: impl Fn(usize) -> R + Sync) -> Vec<
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Direction {
+enum Direction {
     /// From sources, along edges toward higher ranks.
     Forward,
     /// From targets, against edges coming from higher ranks.
     Backward,
 }
 
-/// An upward search run to exhaustion, with stall-on-demand. Its costs
-/// are in an [`IdMap`], sized to the few thousand nodes a search settles:
-/// an array over the graph cost 143 MB per thread and per call on France.
-pub(crate) struct UpwardSearch {
-    dist: IdMap<Weight>,
-    heap: BinaryHeap<Reverse<(Weight, u32)>>,
+/// The upward searches of up to `K` points at once.
+///
+/// Nodes are taken by increasing rank and edges climb to higher ranks, so
+/// when a node's turn comes, every path that climbs to it has been counted:
+/// its costs are final for all the points together, where a search by
+/// increasing cost would take the node once per point. The queue holds
+/// positions only, each once.
+struct SharedSearch<const K: usize> {
+    /// Index in `costs` of each position reached.
+    index: IdMap<u32>,
+    costs: Vec<Lanes<K>>,
+    queue: BinaryHeap<u32>,
 }
 
-impl UpwardSearch {
-    pub(crate) fn new() -> Self {
+impl<const K: usize> SharedSearch<K> {
+    fn new() -> Self {
         Self {
-            dist: IdMap::new(),
-            heap: BinaryHeap::new(),
+            index: IdMap::new(),
+            costs: Vec::new(),
+            queue: BinaryHeap::new(),
         }
     }
 
-    fn dist(&self, v: u32) -> Weight {
-        self.dist.get(v).unwrap_or(INFINITY)
-    }
-
-    /// Searches from `starts`; calls `visit` on the position of every node
-    /// settled and not stalled, with its cost.
+    /// Searches from `points`, one lane each; calls `visit` on every
+    /// position reached, with its costs, except those that a higher-ranked
+    /// node already reached beats.
     ///
     /// # Panics
     /// If a start is not a node.
-    pub(crate) fn run(
+    fn run(
         &mut self,
         ch: &ContractionHierarchy,
-        starts: &[(NodeId, Cost)],
+        points: &[Starts],
         direction: Direction,
-        mut visit: impl FnMut(u32, Weight),
+        mut visit: impl FnMut(u32, &Lanes<K>),
     ) {
-        self.dist.clear();
-        self.heap.clear();
-        for &(v, c) in starts {
-            self.improve(ch.position(v), pack_cost(c));
+        // Forward: edges `v -> u` to higher ranks are climbed, edges
+        // `u -> v` from them can beat the cost of `v`. Backward: the reverse.
+        let edges = |p| match direction {
+            Direction::Forward => (ch.up_edges(p), ch.down_edges(p)),
+            Direction::Backward => (ch.down_edges(p), ch.up_edges(p)),
+        };
+        self.index.clear();
+        self.costs.clear();
+        self.queue.clear();
+        for (lane, starts) in points.iter().enumerate() {
+            for &(v, c) in *starts {
+                let cost = &mut self.reach(ch.position(v))[lane];
+                *cost = (*cost).min(pack_cost(c));
+            }
         }
-        while let Some(Reverse((d, v))) = self.heap.pop() {
-            if d > self.dist(v) {
+        // Position 0 has the highest rank: the largest comes first.
+        while let Some(p) = self.queue.pop() {
+            let (climbing, beating) = edges(p);
+            let costs = self.unbeaten(p, beating);
+            if costs == [INFINITY; K] {
                 continue;
             }
-            // Forward: edges `u -> v` from higher ranks stall, edges
-            // `v -> u` to higher ranks are relaxed. Backward: the reverse.
-            let (stalling, relaxed) = match direction {
-                Direction::Forward => (ch.down_edges(v), ch.up_edges(v)),
-                Direction::Backward => (ch.up_edges(v), ch.down_edges(v)),
-            };
-            let stalled = stalling.iter().any(|e| {
-                let du = self.dist.get(e.node);
-                du.is_some_and(|du| du + e.weight() < d)
-            });
-            if stalled {
-                continue;
-            }
-            visit(v, d);
-            for e in relaxed {
-                self.improve(e.node, d + e.weight());
+            visit(p, &costs);
+            for e in climbing {
+                improve(self.reach(e.node), &costs, e.weight());
             }
         }
     }
 
-    fn improve(&mut self, v: u32, d: Weight) {
-        let slot = self.dist.get_or_insert(v, INFINITY);
-        if d < *slot {
-            *slot = d;
-            self.heap.push(Reverse((d, v)));
+    /// The costs of position `p`, queued if it is new.
+    fn reach(&mut self, p: u32) -> &mut Lanes<K> {
+        let new = self.costs.len() as u32;
+        let i = *self.index.get_or_insert(p, new);
+        if i == new {
+            self.costs.push([INFINITY; K]);
+            self.queue.push(p);
         }
+        &mut self.costs[i as usize]
+    }
+
+    /// The costs of position `p`, without those that one of the edges
+    /// `beating`, from higher ranks, makes strictly lower.
+    fn unbeaten(&self, p: u32, beating: &[HalfEdge]) -> Lanes<K> {
+        let at = |p| self.index.get(p).map(|i| &self.costs[i as usize]);
+        let mut through = [INFINITY; K];
+        for e in beating {
+            if let Some(costs) = at(e.node) {
+                improve(&mut through, costs, e.weight());
+            }
+        }
+        let mut costs = *at(p).expect("a position reached");
+        for (d, through) in costs.iter_mut().zip(through) {
+            if through < *d {
+                *d = INFINITY;
+            }
+        }
+        costs
+    }
+}
+
+/// Lowers each lane of `cell` to that of `costs` plus `w`.
+#[inline]
+fn improve<const K: usize>(cell: &mut Lanes<K>, costs: &Lanes<K>, w: Weight) {
+    for (cell, &d) in cell.iter_mut().zip(costs) {
+        // `INFINITY` stays there.
+        *cell = (*cell).min(d.saturating_add(w));
     }
 }
 
@@ -437,6 +557,10 @@ mod tests {
             let threads = 1 + rng.below(4) as usize;
             let m = many_to_many(&ch, &sources, &targets, threads);
             assert_eq!((m.rows(), m.cols()), (rows, cols));
+            for widths in [(4, 16), (8, 4), (16, 8)] {
+                let other = with_widths(&ch, &sources, &targets, threads, widths);
+                assert_eq!(other, m, "widths {widths:?}");
+            }
             for (i, s) in sources.iter().enumerate() {
                 for (j, t) in targets.iter().enumerate() {
                     let expected = shortest_path(&g, s, t).map(|p| p.cost);

@@ -475,7 +475,7 @@ l'index, et le trajet devait passer par ce tronçon (à Monaco, 178 s au lieu
 de 78 s pour une paire ; OSRM : 77 s). Les points de géométrie
 intermédiaires ne sont pas concernés : un seul tronçon y passe.
 
-## D17 — Matrices : algorithme à seaux sur la CH du graphe des virages — adoptée (seaux revus en D28)
+## D17 — Matrices : algorithme à seaux sur la CH du graphe des virages — adoptée (seaux revus en D28, recherches en D29)
 
 **Algorithme** (`routefr-core/src/matrix.rs`). Chaque cible lance une
 recherche montante arrière et dépose, à chaque nœud atteint, une entrée
@@ -1204,3 +1204,65 @@ elle ôterait les bibliothèques C, mais changerait d'allocateur.
 - Essayé et écarté : simplifier les contours à 10 m près, qui diviserait
   par deux le GeoJSON mais pourrait laisser dehors un point atteint (D18).
   Rangé dans les options de la feuille de route.
+
+## D29 — Matrices : une recherche pour plusieurs points voisins — adoptée
+
+**Constat.** Dans une matrice, deux points voisins montent dans la
+hiérarchie par presque les mêmes nœuds, et la 0.2.0 refaisait le parcours
+pour chacun, puis relisait les mêmes seaux.
+
+**Choix** (`routefr-core/src/matrix.rs`). Le principe des seaux (D17) ne
+change pas. Les points sont triés par lieu, puis pris par paquets ; une
+seule recherche porte un coût par point du paquet et lit chaque seau une
+seule fois pour tous.
+
+- *Tri* : par plus petit numéro de nœud de départ. L'import donne des
+  numéros voisins aux lieux voisins (D28). Avec une autre numérotation, la
+  matrice serait la même, seulement plus lente. Lignes et colonnes sont
+  rendues dans l'ordre demandé.
+- *Ordre de la recherche* : par rang croissant, et non par coût. Une arête
+  montante mène toujours à un rang plus haut : quand vient le tour d'un
+  nœud, ses coûts sont définitifs pour tout le paquet, et il n'est traité
+  qu'une fois. L'arrêt des nœuds mal atteints (*stall-on-demand*, inégalité
+  stricte) se fait point par point.
+- *Taille des paquets* : 4 points jusqu'à 49, 8 jusqu'à 499, 16 au-delà,
+  décidée séparément pour les sources et pour les cibles. Peu de points
+  sont plus éloignés les uns des autres, et de grands paquets
+  laisseraient des threads sans travail. 32 était moins bon partout.
+
+**Mesuré** dans le processus, sur la France, 8 threads (essais ; les
+mesures de référence sont dans [`PERFORMANCES.md`](PERFORMANCES.md)) :
+
+| points | 0.2.0 | nouvelle méthode |
+|---|---|---|
+| 10 × 10, toute la France | 1,30 ms | 0,87 ms |
+| 100 × 100, toute la France | 3,1 ms | 3,0 ms |
+| 1 000 × 1 000, toute la France | 35 ms | 20 ms |
+| 5 000 × 5 000, toute la France | 296 ms | 112 ms |
+| 200 × 200, autour de Rungis | 5,5 ms | 3,0 ms |
+| 1 000 × 1 000, autour de Rungis | 30 ms | 11 ms |
+| 5 000 × 5 000, Paris | 326 ms | 101 ms |
+
+**Essayé et écarté.**
+
+- *RPHAST* (un sous-graphe des cibles, balayé pour chaque source) : le plus
+  rapide pour des milliers de points d'une même ville (Paris,
+  5 000 × 5 000 : 59 ms), mais très lent dès que les points sont
+  dispersés (1 000 × 1 000 sur la France : 192 ms). Il faudrait garder
+  les deux méthodes et savoir choisir.
+- *Seconde passe d'élagage*, une fois tous les coûts connus : elle vide un
+  peu mieux les seaux, mais coûte plus qu'elle ne rapporte, sauf sur le cas
+  le plus dense (Paris, 5 000 × 5 000 : 95 ms au lieu de 101).
+
+**Compromis.** Sur un seul thread, les très petites matrices de points
+dispersés sont un peu plus lentes : 1,7 ms au lieu de 1,3 en 10 × 10, 0,17
+au lieu de 0,11 en 1 × 1 ; l'équilibre est vers 50 points. Garder aussi
+l'ancienne recherche pour ces cas aurait coûté un second chemin à tester,
+pour une fraction de milliseconde. Les calculs par paquets profitent des
+instructions vectorielles du processeur ; compilé sans elles, le programme
+garde une partie du gain (France, 1 000 × 1 000 sur un thread : 205 →
+187 ms avant le retrait de la seconde passe). Pas de mesure sur un
+processeur x86-64.
+
+**Vérification.** Sur 1 000 graphes aléatoires, chaque matrice est comparée
+au Dijkstra de référence, et recalculée avec d'autres tailles de paquets.

@@ -10,13 +10,14 @@
   0.1.0, plus vite et avec moins de mémoire. routefr tourne sur la France
   entière : import en 5 min 10 s à 5 min 30 s, serveur prêt en 3 s (3,9 Go,
   4 à 6,8 Go sous charge), un trajet en 0,85 ms avec sa géométrie, matrice
-  1 000 × 1 000 en 0,05 à 0,07 s par HTTP sur 8 threads (OSRM : 2,1 s),
+  1 000 × 1 000 en 0,04 à 0,05 s par HTTP sur 8 threads (OSRM : 2,1 s ;
+  méthode D29, pas encore publiée),
   isochrone d'une heure en 31 ms.
   Contre OSRM sur 1 000 trajets France, 0,02 % d'écart de temps en
   médiane, 0,39 % au plus. Géocodage BAN (D24) : 99,5 à 100 % des
   adresses retrouvées, fautes comprises, en 0,02 ms (médiane) ; index
   de 804 Mo chargé en 0,4 s. Module Python `routefr` (D10) : matrices
-  numpy dans le processus (1 000 × 1 000 en 26 ms), tournées avec PyVRP,
+  numpy dans le processus (1 000 × 1 000 en 16 ms), tournées avec PyVRP,
   retenu face à `vrp` (D9) ; de 1 000 adresses aux tournées, 41 ms pour
   routefr, puis le temps donné au solveur.
 - **Toolchain :** Rust 1.100.1 stable.
@@ -49,8 +50,6 @@ Points ouverts, sans urgence :
 - **Arrêt du serveur** : il n'écoute que Ctrl-C (SIGINT). `docker stop`
   envoie SIGTERM, que le premier processus d'un conteneur ignore par
   défaut : Docker attend 10 s puis le tue (déjà le cas en 0.1.0).
-- **Grandes matrices** : jusqu'à 4 % de plus depuis la numérotation de
-  Hilbert, sans cause trouvée (D28).
 - **Rattachement à un carrefour** : un point à quelques centimètres d'un
   nœud part de ce nœud par n'importe quelle route ; OSRM le rattache à
   une seule rue et fait parfois le tour d'un pâté de maisons (France :
@@ -74,15 +73,53 @@ Points ouverts, sans urgence :
 - **Module Python :** une roue par version de Python (pas d'ABI
   stable) ; ses tests tournent sur Monaco et la BAN des Alpes-Maritimes,
   que la CI télécharge (au plus une fois par semaine).
-- **Réponse coupée :** trois fois en tout, une grosse réponse JSON s'est
-  arrêtée en route chez le client Python, sans être reproduite ensuite
-  (P5, P6 ; aucune au banc des correctifs) ; le banc la détecte et la
-  signale. Revu pendant les essais de la 0.2.0 : deux fois avec la 0.1.0
-  (dont une pendant 8 isochrones de 120 min à la fois, à 12 Go
-  d'empreinte), une fois avec le lot 2. Pas revu avec la 0.2.0 : 830
-  réponses de 14 Mo sans coupure. Cause inconnue.
+- **Réponse coupée :** sous macOS, une grosse réponse s'arrête parfois en
+  route (P5, P6, essais de la 0.2.0). Cause : le système manque un instant
+  de mémoire pour le réseau et refuse l'envoi (`ENOBUFS`) ; hyper ferme
+  alors la connexion. Le client le voit, la taille étant annoncée d'avance.
 
 ## Journal
+
+### 2026-12-22 — Matrices : une recherche pour plusieurs points voisins (D29)
+
+**Fait** : la matrice trie ses points par lieu et lance une recherche pour
+4 à 16 points voisins (`routefr-core/src/matrix.rs`). Ni l'API, ni le
+format des fichiers, ni la bibliothèque ne changent.
+
+**Mesuré** (France, 8 threads, un client HTTP, mêmes points que la 0.2.0)
+
+| | 0.2.0 | D29 |
+|---|---|---|
+| 1 × 1, JSON | 0,27 ms | 0,31 ms |
+| 10 × 10, JSON | 1,61 ms | 1,07 ms |
+| 100 × 100, JSON | 4,86 ms | 5,01 ms |
+| 1 000 × 1 000, JSON / binaire | 69 / 50 ms | 56 / 39 ms |
+| 5 000 × 5 000, JSON / binaire | 859 / 491 ms | 651 / 292 ms |
+
+- Île-de-France, binaire : 1 000 × 1 000 en 21 ms (31), 5 000 × 5 000 en
+  239 ms (341). Module Python : 100² en 1,7 ms, 1 000² en 16,3 ms, 5 000²
+  en 166 ms (2,2, 25,5 et 287).
+- Trajets, isochrones, chargement et mémoire : inchangés, aux variations
+  d'un passage à l'autre près.
+- Les bancs contre OSRM (`bench_table.py`, meilleur de 3) sont dans
+  `PERFORMANCES.md` ; OSRM n'a pas été mesuré de nouveau.
+
+**Validation**
+
+- Réponses identiques à celles de la 0.2.0, à l'octet près, sur la France et
+  en Île-de-France : 1 000 trajets, matrices de 1 à 5 000 points en JSON et
+  en binaire, 12 isochrones.
+- 1 000 graphes aléatoires contre le Dijkstra de référence, avec toutes les
+  tailles de paquets ; `scripts/check.sh` ; 11 tests du module Python.
+- Pas de mesure sur un processeur x86-64.
+
+**Trouvé en chemin** : la cause des réponses coupées (points ouverts). Au
+premier passage sur la France, une réponse de 200 Mo s'est arrêtée à 100 Mo ;
+le passage suivant était complet.
+
+**Étudié aussi** : les données de trafic aux heures de pointe, sujet mis de
+côté à la demande de l'utilisateur. Les sources et la méthode possible
+restent dans la feuille de route, « Vitesses par tranche horaire ».
 
 ### 2026-12-22 — Version 0.2.0 : mêmes réponses, plus vite, moins de mémoire (D28)
 
