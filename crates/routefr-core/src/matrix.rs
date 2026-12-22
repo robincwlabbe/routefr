@@ -155,21 +155,22 @@ where
 
     // Rows, in blocks handed out to the threads as they ask.
     let cols = targets.len();
-    let blocks = Mutex::new(matrix.weights.chunks_mut(cols * BLOCK).enumerate());
-    on_threads(useful(sources.len()), |_| {
-        let mut search = UpwardSearch::new();
-        loop {
-            let next = blocks.lock().expect("no thread panics").next();
-            let Some((b, block)) = next else { break };
-            for (k, row) in block.chunks_mut(cols).enumerate() {
-                let source = sources[b * BLOCK + k].as_ref();
-                search.run(ch, source, Direction::Forward, |p, d| {
-                    buckets.scan(p, d, row);
-                });
+    {
+        let blocks = Mutex::new(matrix.weights.chunks_mut(cols * BLOCK).enumerate());
+        on_threads(useful(sources.len()), |_| {
+            let mut search = UpwardSearch::new();
+            loop {
+                let next = blocks.lock().expect("no thread panics").next();
+                let Some((b, block)) = next else { break };
+                for (k, row) in block.chunks_mut(cols).enumerate() {
+                    let source = sources[b * BLOCK + k].as_ref();
+                    search.run(ch, source, Direction::Forward, |p, d| {
+                        buckets.scan(p, d, row);
+                    });
+                }
             }
-        }
-    });
-    drop(blocks);
+        });
+    }
     matrix
 }
 
