@@ -3,8 +3,9 @@
 ## État actuel
 
 - **Phase en cours :** P1 à P9 terminées (P9 : publié le 2026-12-22
-  sur <https://github.com/robincwlabbe/routefr>, CI verte), avec les
-  correctifs qui ont suivi P6 (état clairsemé D22, virages tronqués comme OSRM, ponts
+  sur <https://github.com/robincwlabbe/routefr>, CI verte ; version
+  0.1.0, image `ghcr.io/robincwlabbe/routefr` pour amd64 et arm64,
+  D26), avec les correctifs qui ont suivi P6 (état clairsemé D22, virages tronqués comme OSRM, ponts
   mobiles) et les ferries (D23 : Corse, îles, bacs). routefr tourne sur
   la France entière : import en 6 à 7 min, serveur prêt en 10 s (6,5 Go,
   7 à 10 Go sous charge), un trajet en 3 ms environ, matrice
@@ -25,10 +26,7 @@
 
 ## Prochaine étape
 
-1. Version 0.1.0 : envoyer le tag `v0.1.0`, regarder `release.yml`
-   publier l'image (D26), et rendre le paquet public sur GitHub s'il ne
-   l'est pas.
-2. Aucune phase prévue ensuite : choisir parmi les options de la feuille de
+1. Aucune phase prévue : choisir parmi les options de la feuille de
    route (« Options, selon le besoin ») et les points ouverts
    ci-dessous, en commençant par Monaco, plus rapide qu'OSRM depuis la
    troncature des virages. Le travail repart de `main`, le commit
@@ -101,6 +99,17 @@ Points ouverts, sans urgence :
 - Image construite en local (linux/arm64, 126 Mo), étiquettes présentes,
   `--help` et les quatre programmes trouvés, comme le fait le job de
   vérification.
+
+**Publication de la version 0.1.0**
+
+- Tag `v0.1.0` (annoté, sur `05b69e2`) : `release.yml` passe ses six
+  jobs (version, une image par plateforme, étiquettes, lancement sur
+  chaque plateforme) ; la CI du même commit passe aussi.
+- `ghcr.io/robincwlabbe/routefr` : `0.1.0`, `0.1` et `latest` pointent
+  sur un index linux/amd64 et linux/arm64 (plus les attestations de
+  construction de buildx), avec la description et la licence. Le paquet
+  est public d'emblée : son manifeste se lit sans connexion, sans
+  réglage à faire sur GitHub.
 
 ### 2026-12-22 — P9 : préparation de la publication sur GitHub
 
