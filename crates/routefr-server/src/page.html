@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>routefr — page de contrôle</title>
+<!-- Leaflet 1.9.4 from unpkg, checked by its published hashes. -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  body { font: 13px/1.4 system-ui, sans-serif; color: #1f2328; }
+  #panel {
+    position: absolute; top: 10px; right: 10px; z-index: 1000; width: 260px;
+    background: #fff; border-radius: 6px; padding: 10px 12px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .3);
+  }
+  #panel h1 { font-size: 14px; margin: 0 0 6px; }
+  #panel fieldset { border: 0; padding: 0; margin: 0 0 8px; display: flex; flex-wrap: wrap;
+                    gap: 2px 8px; }
+  #panel fieldset label { white-space: nowrap; }
+  #panel .row { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+  #panel input[type=text] { width: 90px; }
+  #help { color: #59636e; margin: 4px 0 8px; }
+  #result { white-space: pre-line; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  #result .error { color: #b42318; }
+  #legend span { display: inline-block; width: 12px; height: 12px; margin: 0 4px 0 8px;
+                 vertical-align: -2px; border: 1px solid rgba(0, 0, 0, .3); }
+  #graph { color: #59636e; font-size: 12px; margin-top: 8px; }
+  #address { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
+  #addresses div { cursor: pointer; padding: 2px 0; }
+  #addresses div:hover { background: #eef2f7; }
+  #addresses small { color: #59636e; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>routefr</h1>
+  <div id="geo" hidden>
+    <input type="search" id="address" placeholder="Chercher une adresse…" autocomplete="off">
+    <div id="addresses"></div>
+  </div>
+  <fieldset id="modes">
+    <label><input type="radio" name="mode" value="route" checked> trajet</label>
+    <label><input type="radio" name="mode" value="isochrone"> isochrone</label>
+    <label><input type="radio" name="mode" value="snap"> rattachement</label>
+    <label id="reverse-mode" hidden><input type="radio" name="mode" value="reverse"> adresse</label>
+  </fieldset>
+  <div id="iso-options" hidden>
+    <div class="row"><label>minutes <input type="text" id="minutes" value="15,30,60"></label></div>
+    <div class="row"><label>maille (m) <input type="text" id="cell" value="100"></label></div>
+  </div>
+  <div id="help"></div>
+  <button id="clear">Effacer</button>
+  <div id="result"></div>
+  <div id="legend"></div>
+  <div id="graph"></div>
+</div>
+<script>
+"use strict";
+// From the shortest limit to the longest: green to red, spread over the
+// scale whatever the number of limits.
+const COLORS = ["#1a9850", "#66bd63", "#a6d96a", "#d9ef8b", "#fee08b", "#fdae61",
+                "#f46d43", "#d73027", "#a50026"];
+const color = (rank, n) =>
+  COLORS[n < 2 ? 0 : Math.round(rank * (COLORS.length - 1) / (n - 1))];
+const HELP = {
+  route: "Cliquez le départ, puis l'arrivée ; les points se déplacent à la souris.",
+  isochrone: "Cliquez le point de départ ; il se déplace à la souris.",
+  snap: "Cliquez un point : son rattachement comme départ (bleu) et comme arrivée (rouge).",
+  reverse: "Cliquez un point : les adresses les plus proches.",
+};
+
+const map = L.map("map");
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">contributeurs d\'OpenStreetMap</a>',
+}).addTo(map);
+const layers = L.layerGroup().addTo(map);
+const $ = (id) => document.getElementById(id);
+let mode = "route";
+let markers = [];
+let request = 0;
+
+const lonLat = (ll) => ll.lng.toFixed(7) + "," + ll.lat.toFixed(7);
+const toLatLng = ([lon, lat]) => L.latLng(lat, lon);
+const minutes = (ms) => {
+  const s = Math.round(ms / 1000);
+  return Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s";
+};
+const meters = (m) => m >= 1000 ? (m / 1000).toFixed(2) + " km" : Math.round(m) + " m";
+
+function show(text, error) {
+  $("result").innerHTML = "";
+  const div = document.createElement("div");
+  if (error) div.className = "error";
+  div.textContent = text;
+  $("result").appendChild(div);
+}
+
+// GET or POST the API; gives the JSON and the server's computing time.
+async function call(path) {
+  const id = ++request;
+  const start = performance.now();
+  const response = await fetch(path);
+  const json = await response.json();
+  if (id !== request) return null;  // a newer request was sent
+  const timing = response.headers.get("server-timing") || "";
+  const dur = /compute;dur=([\d.]+)/.exec(timing);
+  const search = /search;desc=(\w+)/.exec(timing);
+  const times = "\nserveur : " + (dur ? Number(dur[1]).toFixed(1) + " ms" : "?") +
+    (search ? " (" + search[1] + ")" : "") +
+    ", aller-retour : " + (performance.now() - start).toFixed(0) + " ms";
+  if (!response.ok) {
+    show(json.code + " : " + json.message, true);
+    return null;
+  }
+  return { json, times };
+}
+
+// A point given, where it was snapped, and the line between.
+function drawSnap(p, color) {
+  const given = toLatLng(p.location), snapped = toLatLng(p.snapped);
+  L.polyline([given, snapped], { color, weight: 2, dashArray: "4 4" }).addTo(layers);
+  L.circleMarker(snapped, { radius: 5, color, fillOpacity: 1 })
+    .bindTooltip("rattaché à " + p.distance_m.toFixed(1) + " m").addTo(layers);
+}
+
+function marker(latlng) {
+  const m = L.marker(latlng, { draggable: true }).addTo(map);
+  m.on("dragend", run);
+  markers.push(m);
+  return m;
+}
+
+function clear() {
+  request++;
+  markers.forEach((m) => m.remove());
+  markers = [];
+  layers.clearLayers();
+  $("result").innerHTML = "";
+  $("legend").innerHTML = "";
+}
+
+async function run() {
+  layers.clearLayers();
+  $("legend").innerHTML = "";
+  const points = markers.map((m) => m.getLatLng());
+  if (mode === "route" && points.length === 2) {
+    const r = await call("/route?from=" + lonLat(points[0]) + "&to=" + lonLat(points[1]));
+    if (!r) return;
+    const j = r.json;
+    L.geoJSON(j.geometry, { style: { color: "#1f5fbf", weight: 5, opacity: .8 } }).addTo(layers);
+    drawSnap(j.source, "#1f5fbf");
+    drawSnap(j.target, "#b42318");
+    show(minutes(j.duration_ms) + ", " + meters(j.distance_m) +
+      "\nrattachement : départ " + j.source.distance_m.toFixed(1) + " m, arrivée " +
+      j.target.distance_m.toFixed(1) + " m" + r.times);
+  } else if (mode === "isochrone" && points.length === 1) {
+    const r = await call("/isochrone?point=" + lonLat(points[0]) +
+      "&minutes=" + encodeURIComponent($("minutes").value) +
+      "&cell=" + encodeURIComponent($("cell").value));
+    if (!r) return;
+    const areas = r.json.features.filter((f) => f.geometry.type === "MultiPolygon");
+    // Largest first, so that the shorter limits are drawn on top.
+    const n = areas.length;
+    areas.forEach((f, k) => {
+      const c = color(n - 1 - k, n);
+      L.geoJSON(f, { style: { color: c, weight: 1, fillColor: c, fillOpacity: .3 } })
+        .bindTooltip(f.properties.minutes + " min").addTo(layers);
+    });
+    const point = r.json.features.find((f) => f.geometry.type === "Point");
+    L.circleMarker(toLatLng(point.geometry.coordinates), { radius: 5, color: "#1f2328", fillOpacity: 1 })
+      .addTo(layers);
+    $("legend").innerHTML = areas.slice().reverse().map((f, k) =>
+      '<span style="background:' + color(k, n) + '"></span>' +
+      f.properties.minutes + " min").join("");
+    const rings = areas.reduce((s, f) => s + f.geometry.coordinates.length, 0);
+    show(rings + " polygones ; rattaché à " +
+      point.properties.snapped_distance_m.toFixed(1) + " m" + r.times);
+  } else if (mode === "snap" && points.length === 1) {
+    const r = await call("/snap?point=" + lonLat(points[0]));
+    if (!r) return;
+    drawSnap(r.json.source, "#1f5fbf");
+    drawSnap(r.json.target, "#b42318");
+    const same = r.json.source.snapped.join() === r.json.target.snapped.join();
+    show("départ : " + r.json.source.distance_m.toFixed(1) + " m\narrivée : " +
+      r.json.target.distance_m.toFixed(1) + " m" + (same ? " (même point)" : "") + r.times);
+  } else if (mode === "reverse" && points.length === 1) {
+    const r = await call("/reverse?point=" + lonLat(points[0]) + "&limit=3");
+    if (!r) return;
+    r.json.results.forEach((a, k) =>
+      L.circleMarker(toLatLng(a.position), { radius: k ? 4 : 6, color: "#1f5fbf", fillOpacity: 1 })
+        .bindTooltip(a.label).addTo(layers));
+    show((r.json.results.map((a) => a.label + " (" + meters(a.distance_m) + ")").join("\n") ||
+      "aucune adresse à moins de 5 km") + r.times);
+  }
+}
+
+// A point picked on the map or from the address search: the next end of
+// a route, or the point of the other modes.
+function pick(latlng) {
+  const wanted = mode === "route" ? 2 : 1;
+  if (markers.length >= wanted) {
+    if (mode === "route") {
+      // A third point starts a new route.
+      clear();
+    } else {
+      markers[0].setLatLng(latlng);
+      run();
+      return;
+    }
+  }
+  marker(latlng);
+  run();
+}
+
+map.on("click", (e) => pick(e.latlng));
+
+// Address search, as the user types.
+let typing = 0;
+$("address").addEventListener("input", () => {
+  clearTimeout(typing);
+  typing = setTimeout(async () => {
+    const q = $("address").value.trim();
+    $("addresses").innerHTML = "";
+    if (!q) return;
+    const response = await fetch("/geocode?limit=5&autocomplete=true&q=" + encodeURIComponent(q));
+    if (!response.ok || $("address").value.trim() !== q) return;
+    for (const a of (await response.json()).results) {
+      const div = document.createElement("div");
+      div.textContent = a.label + " ";
+      const score = document.createElement("small");
+      score.textContent = a.type + ", " + a.score.toFixed(2);
+      div.appendChild(score);
+      div.addEventListener("click", () => {
+        const latlng = toLatLng(a.position);
+        map.setView(latlng, Math.max(map.getZoom(), 16));
+        $("addresses").innerHTML = "";
+        pick(latlng);
+      });
+      $("addresses").appendChild(div);
+    }
+  }, 200);
+});
+
+document.querySelectorAll("input[name=mode]").forEach((input) =>
+  input.addEventListener("change", () => {
+    mode = input.value;
+    $("iso-options").hidden = mode !== "isochrone";
+    $("help").textContent = HELP[mode];
+    clear();
+  }));
+["minutes", "cell"].forEach((id) => $(id).addEventListener("change", run));
+$("clear").addEventListener("click", clear);
+$("help").textContent = HELP[mode];
+
+fetch("/info").then((r) => r.json()).then((info) => {
+  const [w, s, e, n] = info.bbox;
+  map.fitBounds([[s, w], [n, e]]);
+  $("graph").textContent = info.nodes.toLocaleString("fr") + " nœuds, " +
+    info.states.toLocaleString("fr") + " états ; " + info.workers + " requêtes en parallèle" +
+    (info.geocoder ? " ; " + info.geocoder.housenumbers.toLocaleString("fr") + " adresses" : "");
+  $("geo").hidden = $("reverse-mode").hidden = !info.geocoder;
+});
+</script>
+</body>
+</html>

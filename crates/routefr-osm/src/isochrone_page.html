@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>routefr — isochrones</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 13px/1.4 system-ui, sans-serif; color: #222; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; background: #fbfbf8; }
+  #legend { position: absolute; top: 10px; left: 10px; background: rgba(255,255,255,.92);
+            padding: 8px 10px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  #legend label { display: block; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px;
+            vertical-align: -2px; margin-right: 4px; }
+  #scale { position: absolute; bottom: 10px; left: 10px; background: rgba(255,255,255,.92);
+           padding: 2px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<div id="legend"></div>
+<div id="scale"></div>
+<script>
+// Everything is on a flat map in meters around the point (x east, y north).
+// Lines come as [x, y, dx, dy, dx, dy...]: made absolute here.
+const data = /*DATA*/null;
+function absolute(line) {
+  for (let i = 2; i < line.length; i += 2) {
+    line[i] += line[i - 2];
+    line[i + 1] += line[i - 1];
+  }
+}
+data.roads.forEach(absolute);
+data.runs.forEach(pieces => pieces.forEach(absolute));
+data.areas.forEach(a => a.polygons.forEach(p => p.forEach(absolute)));
+const colors = ["#1a9850", "#f2b701", "#d73027", "#7b3294", "#2166ac"];
+const canvas = document.getElementById("map");
+const ctx = canvas.getContext("2d");
+const show = { roads: true, runs: true, areas: true };
+let view = null; // { cx, cy, scale } scale in pixels per meter
+
+function fit() {
+  const [x0, y0, x1, y1] = data.box;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2,
+           scale: 0.95 * Math.min(w / (x1 - x0), h / (y1 - y0)) };
+}
+
+function toScreen(x, y) {
+  return [canvas.clientWidth / 2 + (x - view.cx) * view.scale,
+          canvas.clientHeight / 2 - (y - view.cy) * view.scale];
+}
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (show.areas) {
+    // Largest first, so smaller areas show on top.
+    for (let k = data.areas.length - 1; k >= 0; k--) {
+      ctx.beginPath();
+      for (const polygon of data.areas[k].polygons) {
+        for (const ring of polygon) {
+          for (let i = 0; i < ring.length; i += 2) {
+            const [sx, sy] = toScreen(ring[i], ring[i + 1]);
+            if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath();
+        }
+      }
+      ctx.fillStyle = colors[k % colors.length] + "2e";
+      ctx.fill("evenodd");
+      ctx.strokeStyle = colors[k % colors.length];
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+  if (show.roads) {
+    ctx.beginPath();
+    for (const road of data.roads) {
+      for (let i = 0; i < road.length; i += 2) {
+        const [sx, sy] = toScreen(road[i], road[i + 1]);
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+    }
+    ctx.strokeStyle = "#9a9a9a";
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+  }
+  if (show.runs) {
+    // Pieces of road reached, by the first limit their end is within.
+    ctx.lineWidth = 1.8;
+    data.runs.forEach((pieces, k) => {
+      ctx.beginPath();
+      for (const piece of pieces) {
+        for (let i = 0; i < piece.length; i += 2) {
+          const [sx, sy] = toScreen(piece[i], piece[i + 1]);
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        }
+      }
+      ctx.strokeStyle = colors[k % colors.length];
+      ctx.stroke();
+    });
+  }
+  const [sx, sy] = toScreen(0, 0);
+  ctx.beginPath();
+  ctx.arc(sx, sy, 5, 0, 2 * Math.PI);
+  ctx.fillStyle = "#000";
+  ctx.fill();
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Scale bar: a round length near 120 pixels.
+  const meters = 120 / view.scale;
+  const step = Math.pow(10, Math.floor(Math.log10(meters)));
+  const length = [5, 2, 1].map(f => f * step).find(l => l <= meters);
+  document.getElementById("scale").textContent =
+    "\u2014".repeat(Math.max(1, Math.round(length * view.scale / 10))) + " " +
+    (length >= 1000 ? length / 1000 + " km" : length + " m");
+}
+
+function legend() {
+  const el = document.getElementById("legend");
+  const minutes = data.areas.map(a => a.s / 60);
+  el.innerHTML = "<b>Isochrones</b> depuis " + data.source[0].toFixed(5) + ", " +
+    data.source[1].toFixed(5) + "<br>" +
+    data.areas.map((a, k) => '<span class="swatch" style="background:' +
+      colors[k % colors.length] + '"></span>' + minutes[k] + " min").join(" &nbsp; ") +
+    "<br>grille de " + data.cell + " m" +
+    '<label><input type="checkbox" data-k="areas" checked> zones</label>' +
+    '<label><input type="checkbox" data-k="runs" checked> routes atteintes (couleur : temps)</label>' +
+    '<label><input type="checkbox" data-k="roads" checked> routes non atteintes en entier</label>';
+  el.querySelectorAll("input").forEach(input => input.addEventListener("change", () => {
+    show[input.dataset.k] = input.checked;
+    draw();
+  }));
+}
+
+let drag = null;
+canvas.addEventListener("mousedown", e => { drag = [e.clientX, e.clientY]; canvas.style.cursor = "grabbing"; });
+window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor = "grab"; });
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  view.cx -= (e.clientX - drag[0]) / view.scale;
+  view.cy += (e.clientY - drag[1]) / view.scale;
+  drag = [e.clientX, e.clientY];
+  draw();
+});
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const x = view.cx + (mx - canvas.clientWidth / 2) / view.scale;
+  const y = view.cy - (my - canvas.clientHeight / 2) / view.scale;
+  view.scale *= Math.exp(-e.deltaY * 0.0015);
+  view.cx = x - (mx - canvas.clientWidth / 2) / view.scale;
+  view.cy = y + (my - canvas.clientHeight / 2) / view.scale;
+  draw();
+}, { passive: false });
+window.addEventListener("resize", draw);
+
+fit();
+legend();
+draw();
+</script>
+</body>
+</html>

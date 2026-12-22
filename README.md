@@ -1,0 +1,114 @@
+# routefr
+
+[![CI](https://github.com/robincwlabbe/routefr/actions/workflows/ci.yml/badge.svg)](https://github.com/robincwlabbe/routefr/actions/workflows/ci.yml)
+
+*[Français](README.fr.md)*
+
+A road routing engine in Rust on OpenStreetMap, for France (mainland and
+Corsica), built to feed optimisation problems: travel time and distance
+matrices first, then A → B routes, isochrones and geocoding on the French
+national address database (Base Adresse Nationale, BAN).
+
+- **Matrices**: 1,000 × 1,000 over all of France in 0.08 to 0.13 s over
+  HTTP on 8 cores, 9 to 17 times faster than OSRM's `table`, with a
+  median time gap of 0.02 % to OSRM. From Python, matrices come back as
+  numpy arrays, computed in process.
+- **Routes**: about 3 ms with geometry across France; turn costs and turn
+  restrictions, barriers, ferries to Corsica and the islands.
+- **Isochrones**: GeoJSON polygons, by bounded Dijkstra or PHAST.
+- **Geocoding**: 99.5 to 100 % of BAN addresses found, typos included, in
+  0.02 ms (median); batch and reverse geocoding.
+- **One profile**: car, fixed at import. No turn-by-turn instructions, map
+  matching, live traffic or public transport.
+
+The project documentation is in French; this page is the English entry
+point.
+
+## Quick start
+
+Needs Rust 1.100 or newer and, to build the whole workspace, Python 3.10
+or newer.
+
+```bash
+git clone https://github.com/robincwlabbe/routefr.git
+cd routefr
+mkdir -p data/osm data/graphs
+curl -L -o data/osm/monaco-latest.osm.pbf https://download.geofabrik.de/europe/monaco-latest.osm.pbf
+cargo build --release -p routefr-osm -p routefr-server
+target/release/routefr-osm import data/osm/monaco-latest.osm.pbf data/graphs/monaco.graph
+target/release/routefr-server data/graphs/monaco.graph
+```
+
+Then open <http://127.0.0.1:8080/> for the control page, or call the API.
+Positions are **longitude first** (`lon,lat`), as in GeoJSON and OSRM;
+times are in milliseconds and distances in meters.
+
+```bash
+curl 'http://127.0.0.1:8080/route?from=7.4280,43.7397&to=7.4155,43.7275'
+curl -X POST -H 'Content-Type: application/json' \
+    -d '{"sources": [[7.4280, 43.7397], [7.4155, 43.7275]]}' http://127.0.0.1:8080/matrix
+curl 'http://127.0.0.1:8080/isochrone?point=7.4280,43.7397&minutes=5,10'
+```
+
+With Docker:
+
+```bash
+docker build -t routefr .
+docker run --rm -v "$PWD/data:/data" --entrypoint routefr-osm routefr \
+    import /data/osm/monaco-latest.osm.pbf /data/graphs/monaco.graph
+docker run --rm -p 8080:8080 -v "$PWD/data:/data" routefr /data/graphs/monaco.graph
+```
+
+From Python (`scripts/setup_py.sh` then `scripts/check_py.sh` build and
+install the module; [uv](https://docs.astral.sh/uv/) needed):
+
+```python
+import routefr
+
+graph = routefr.Graph("data/graphs/monaco.graph")
+times_ms, distances_m = graph.matrix([(7.4280, 43.7397), (7.4155, 43.7275)])
+```
+
+## Documentation (in French)
+
+| | |
+|---|---|
+| [`docs/GUIDE.md`](docs/GUIDE.md) | install, prepare data, server options, sizing, Docker and systemd deployment, use cases |
+| [`docs/DONNEES.md`](docs/DONNEES.md) | data sources, licences and attribution, sizes, updates |
+| [`docs/PERFORMANCES.md`](docs/PERFORMANCES.md) | benchmarks against OSRM 26.11.0: machine, versions, commands, results |
+| [`docs/openapi.yaml`](docs/openapi.yaml) | the HTTP API, OpenAPI 3.1 |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | architecture decisions and their reasons |
+| [`docs/SUIVI.md`](docs/SUIVI.md), [`docs/FEUILLE_DE_ROUTE.md`](docs/FEUILLE_DE_ROUTE.md) | progress log with every measurement, roadmap |
+| [`crates/routefr-py/routefr.pyi`](crates/routefr-py/routefr.pyi) | the Python module's API |
+
+The Rust API documentation builds with `cargo doc --workspace --no-deps
+--open`.
+
+## Workspace
+
+| crate | |
+|---|---|
+| `routefr-core` | CSR graph, reference Dijkstra, contraction hierarchies, matrices, isochrones, PHAST |
+| `routefr-osm` | OSM import, car profile, graph file, router; `routefr-osm` binary |
+| `routefr-server` | HTTP API (axum) and control page; `routefr-server`, `routefr-load` binaries |
+| `routefr-geocode` | BAN geocoding: address index, reverse geocoding; `routefr-geocode` binary |
+| `routefr-py` | Python module `routefr` (PyO3): numpy matrices, routes, geocoding |
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). `scripts/check.sh` runs the
+format check, clippy (warnings are errors), the tests and the
+documentation build.
+
+## License
+
+The code is licensed under either of [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE), at your option. The data it reads has its
+own licences: OpenStreetMap is under the ODbL ("© OpenStreetMap
+contributors"), the BAN under the Licence Ouverte 2.0; see
+[`docs/DONNEES.md`](docs/DONNEES.md#licences-et-attribution).
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.

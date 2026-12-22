@@ -1,0 +1,5 @@
+/target/
+/data/*
+!/data/README.md
+.DS_Store
+__pycache__/

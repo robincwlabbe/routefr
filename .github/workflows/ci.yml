@@ -1,0 +1,121 @@
+# Format, lints, tests and documentation of the workspace; the Python
+# module's tests; the Docker image, started on Monaco. The tests on real
+# data use the Monaco extract (Geofabrik) and the addresses of the
+# Alpes-Maritimes (BAN), downloaded at most once a week.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100"
+  PYTHON_VERSION: "3.14"
+
+jobs:
+  data:
+    name: Test data
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.week.outputs.key }}
+    steps:
+      - id: week
+        run: echo "key=test-data-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: ${{ steps.week.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p data/osm data/ban
+          curl -fsSL -o data/osm/monaco-latest.osm.pbf \
+            https://download.geofabrik.de/europe/monaco-latest.osm.pbf
+          curl -fsSL -o data/ban/adresses-addok-06.ndjson.gz \
+            https://adresse.data.gouv.fr/data/ban/adresses/latest/addok/adresses-addok-06.ndjson.gz
+
+  rust:
+    name: Rust (fmt, clippy, tests, doc)
+    needs: data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: ${{ needs.data.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      # The Python module's build script needs an interpreter, and its
+      # tests link libpython.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check.sh
+
+  python:
+    name: Python module
+    needs: data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: ${{ needs.data.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Test graph and address index
+        run: |
+          cargo build --release --locked -p routefr-osm -p routefr-geocode
+          mkdir -p data/graphs
+          target/release/routefr-osm import data/osm/monaco-latest.osm.pbf data/graphs/monaco-latest.graph
+          target/release/routefr-geocode import data/ban/adresses-addok-06.ndjson.gz data/ban/alpes-maritimes.geocode
+      - name: Build and install the module
+        run: |
+          python -m pip install maturin==1.16.0 numpy==2.5.5
+          (cd crates/routefr-py && maturin build --release --locked -i python)
+          python -m pip install target/wheels/routefr-*.whl
+      - run: python -I -m unittest discover -s crates/routefr-py/tests -v
+
+  docker:
+    name: Docker image
+    needs: data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: ${{ needs.data.outputs.key }}
+          fail-on-cache-miss: true
+      - run: docker build -t routefr .
+      - name: Import Monaco and query the server
+        run: |
+          mkdir -p data/graphs
+          chmod -R a+rwX data
+          docker run --rm -v "$PWD/data:/data" --entrypoint routefr-osm routefr \
+            import /data/osm/monaco-latest.osm.pbf /data/graphs/monaco.graph
+          docker run -d --name routefr -p 8080:8080 -v "$PWD/data:/data:ro" routefr \
+            /data/graphs/monaco.graph
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8080/info && break; sleep 1; done
+          echo
+          curl -sf 'http://127.0.0.1:8080/route?from=7.4280,43.7397&to=7.4155,43.7275&geometry=none'
+          echo
+          docker stop routefr

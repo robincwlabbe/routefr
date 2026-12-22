@@ -1,0 +1,35 @@
+# systemd unit for routefr-server, for a graph and an address index in
+# /var/lib/routefr (see docs/GUIDE.md, "Déploiement").
+#
+#   sudo useradd --system --home-dir /var/lib/routefr routefr
+#   sudo install -m 755 target/release/routefr-server /usr/local/bin/
+#   sudo cp deploy/routefr-server.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now routefr-server
+#
+# The server loads its files at start (about 10 s and 6.5 GB for France):
+# after replacing them, `systemctl restart routefr-server`.
+
+[Unit]
+Description=routefr routing server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=routefr
+Group=routefr
+ExecStart=/usr/local/bin/routefr-server /var/lib/routefr/france.graph \
+    --geocode /var/lib/routefr/france.geocode \
+    --addr 127.0.0.1:8080
+Restart=on-failure
+RestartSec=5
+# The graph and the index are read once; nothing is written.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadOnlyPaths=/var/lib/routefr
+# France: 6.5 GB at rest, 7 to 10 GB under load (docs/PERFORMANCES.md).
+MemoryHigh=11G
+
+[Install]
+WantedBy=multi-user.target

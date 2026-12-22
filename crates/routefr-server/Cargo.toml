@@ -1,0 +1,26 @@
+[package]
+name = "routefr-server"
+description = "HTTP API: routes, matrices, isochrones and snapping on a routefr graph."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+routefr-core = { path = "../routefr-core" }
+routefr-geocode = { path = "../routefr-geocode" }
+routefr-osm = { path = "../routefr-osm" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }
+tower = { version = "0.5", features = ["util"] }
