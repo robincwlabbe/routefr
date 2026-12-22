@@ -110,9 +110,7 @@ async function call(path) {
   if (id !== request) return null;  // a newer request was sent
   const timing = response.headers.get("server-timing") || "";
   const dur = /compute;dur=([\d.]+)/.exec(timing);
-  const search = /search;desc=(\w+)/.exec(timing);
   const times = "\nserveur : " + (dur ? Number(dur[1]).toFixed(1) + " ms" : "?") +
-    (search ? " (" + search[1] + ")" : "") +
     ", aller-retour : " + (performance.now() - start).toFixed(0) + " ms";
   if (!response.ok) {
     show(json.code + " : " + json.message, true);

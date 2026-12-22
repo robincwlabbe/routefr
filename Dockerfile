@@ -9,25 +9,44 @@
 #
 # The server listens on 0.0.0.0:8080 in the container; its other options
 # follow the graph (see routefr-server --help).
+#
+# The image holds the binaries and the C libraries they load, nothing else:
+# no shell, no package manager. To look inside a running container, use
+# `docker debug`, or `docker cp` to take files out.
 
 FROM rust:1.100-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-RUN cargo build --release --locked -p routefr-server -p routefr-osm -p routefr-geocode \
- && mkdir /out \
- && cp target/release/routefr-server target/release/routefr-load \
-       target/release/routefr-osm target/release/routefr-geocode /out/
+RUN cargo build --release --locked -p routefr-server -p routefr-osm -p routefr-geocode
+# /image is the root of the image: the binaries without their debug
+# information, the libraries they load at the same paths as here with their
+# licenses, a user, and /data.
+COPY LICENSE-MIT LICENSE-APACHE /image/usr/share/doc/routefr/
+RUN mkdir -p /image/usr/local/bin /image/etc /image/data /image/tmp \
+ && for b in routefr-server routefr-load routefr-osm routefr-geocode; do \
+        strip --strip-debug -o "/image/usr/local/bin/$b" "target/release/$b" || exit 1; \
+    done \
+ && ldd /image/usr/local/bin/* | grep -o '/[^ ]*\.so[^ ]*' | sort -u \
+    | while read -r lib; do \
+        mkdir -p "/image$(dirname "$lib")" && cp -L "$lib" "/image$lib" || exit 1; \
+    done \
+ && for p in libc6 libgcc-s1; do \
+        mkdir -p "/image/usr/share/doc/$p" \
+        && cp -L "/usr/share/doc/$p/copyright" "/image/usr/share/doc/$p/" || exit 1; \
+    done \
+ && echo 'routefr:x:10001:10001::/data:/sbin/nologin' > /image/etc/passwd \
+ && echo 'routefr:x:10001:' > /image/etc/group \
+ && chown 10001:10001 /image/data && chmod 1777 /image/tmp
 
-FROM debian:bookworm-slim
+FROM scratch
 LABEL org.opencontainers.image.title="routefr" \
       org.opencontainers.image.description="routefr: road routing engine for France on OpenStreetMap (binaries, no data)" \
       org.opencontainers.image.source="https://github.com/robincwlabbe/routefr" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
-RUN useradd --system --uid 10001 --no-create-home routefr \
- && mkdir /data && chown routefr /data
-COPY --from=build /out/ /usr/local/bin/
-USER routefr
+COPY --from=build /image/ /
+ENV PATH=/usr/local/bin
+USER 10001:10001
 WORKDIR /data
 EXPOSE 8080
 ENTRYPOINT ["routefr-server", "--addr", "0.0.0.0:8080"]

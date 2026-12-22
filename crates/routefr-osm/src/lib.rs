@@ -11,6 +11,7 @@
 
 pub mod contour;
 pub mod coord;
+mod costs;
 pub mod isochrone;
 pub mod matrix_file;
 pub mod network;
@@ -32,6 +33,6 @@ pub use network::{
 pub use pbf::read_roads;
 pub use profile::{NodeRules, Tags, WayRules, car_node, car_way};
 pub use road_graph::{EndPenalties, FormatError, Geometry, LinkPosition, RoadGraph, ViaCost};
-pub use route::{Reach, ReachSearch, ReachedEdge, Route, Router, RouterIndex, Search};
+pub use route::{Reach, ReachedEdge, Route, Router, RouterIndex, Search};
 pub use snap::{SnapIndex, Snapped};
 pub use turns::{RestrictionKind, StateRole, TurnGraph, TurnRestriction, TurnStats};

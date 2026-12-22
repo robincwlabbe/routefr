@@ -3,18 +3,20 @@
 ## État actuel
 
 - **Phase en cours :** P1 à P9 terminées (P9 : publié le 2026-12-22
-  sur <https://github.com/robincwlabbe/routefr>, CI verte ; version
-  0.1.0, image `ghcr.io/robincwlabbe/routefr` pour amd64 et arm64,
-  D26), avec les correctifs qui ont suivi P6 (état clairsemé D22, virages tronqués comme OSRM, ponts
-  mobiles) et les ferries (D23 : Corse, îles, bacs). routefr tourne sur
-  la France entière : import en 6 à 7 min, serveur prêt en 10 s (6,5 Go,
-  7 à 10 Go sous charge), un trajet en 3 ms environ, matrice
-  1 000 × 1 000 en 0,09 à 0,14 s par HTTP sur 8 threads (OSRM : 2,1 s).
+  sur <https://github.com/robincwlabbe/routefr>, image
+  `ghcr.io/robincwlabbe/routefr` pour amd64 et arm64, D26), avec les correctifs qui ont suivi P6 (état clairsemé D22, virages tronqués comme OSRM, ponts
+  mobiles) et les ferries (D23 : Corse, îles, bacs). **Version
+  actuelle : 0.2.0** (2026-12-22, tag `v0.2.0`, D28) : mêmes réponses que la
+  0.1.0, plus vite et avec moins de mémoire. routefr tourne sur la France
+  entière : import en 5 min 10 s à 5 min 30 s, serveur prêt en 3 s (3,9 Go,
+  4 à 6,8 Go sous charge), un trajet en 0,85 ms avec sa géométrie, matrice
+  1 000 × 1 000 en 0,05 à 0,07 s par HTTP sur 8 threads (OSRM : 2,1 s),
+  isochrone d'une heure en 31 ms.
   Contre OSRM sur 1 000 trajets France, 0,02 % d'écart de temps en
   médiane, 0,39 % au plus. Géocodage BAN (D24) : 99,5 à 100 % des
   adresses retrouvées, fautes comprises, en 0,02 ms (médiane) ; index
   de 804 Mo chargé en 0,4 s. Module Python `routefr` (D10) : matrices
-  numpy dans le processus (1 000 × 1 000 en 33 ms), tournées avec PyVRP,
+  numpy dans le processus (1 000 × 1 000 en 26 ms), tournées avec PyVRP,
   retenu face à `vrp` (D9) ; de 1 000 adresses aux tournées, 41 ms pour
   routefr, puis le temps donné au solveur.
 - **Toolchain :** Rust 1.100.1 stable.
@@ -41,18 +43,22 @@ Points ouverts, sans urgence :
   quasi-égalités (Île-de-France : 808 trajets identiques sur 1 000).
   OSRM ouvre à contresens les ponts mobiles à sens unique ; nous non,
   volontairement (D12).
-- **Graphes régionaux un peu plus lents depuis D22** (Île-de-France :
-  isochrone de 60 min en 0,80 s au lieu de 0,66, matrice 1 000 × 1 000
-  sur un thread +40 %) ; sur la France, matrices sur un thread +20 %
-  par le serveur.
+- **Pic de mémoire de l'import** (9,4 à 13,6 Go sur la France), au début de
+  la contraction : la piste est la croissance des listes d'arcs de chaque
+  nœud (`ch.rs`), à vérifier.
+- **Arrêt du serveur** : il n'écoute que Ctrl-C (SIGINT). `docker stop`
+  envoie SIGTERM, que le premier processus d'un conteneur ignore par
+  défaut : Docker attend 10 s puis le tue (déjà le cas en 0.1.0).
+- **Grandes matrices** : jusqu'à 4 % de plus depuis la numérotation de
+  Hilbert, sans cause trouvée (D28).
 - **Rattachement à un carrefour** : un point à quelques centimètres d'un
   nœud part de ce nœud par n'importe quelle route ; OSRM le rattache à
   une seule rue et fait parfois le tour d'un pâté de maisons (France :
   2 min 20 s de plus au départ d'un point de Liévin, 5 des 7 cellules à
   plus de 5 % d'écart de la matrice 1 000 × 1 000).
-- **Isochrones :** la grille coûte plus que la recherche (475 ms à 60 min
-  en Île-de-France), et les polygones laissent des trous entre les
-  routes éloignées (D18), à boucher si l'API le demande.
+- **Isochrones :** les polygones laissent des trous entre les routes
+  éloignées (D18), à boucher si l'API le demande ; leur JSON est lourd
+  (2,5 Mo pour Paris à 60 min), à simplifier en option si besoin.
 - **Géocodage :** pas de lieux d'intérêt (la BAN n'en a pas) ; une
   adresse introuvable donne un résultat de score bas plutôt qu'aucun ;
   fautes sur des mots courts qui en forment un autre mal lues (D24).
@@ -71,9 +77,90 @@ Points ouverts, sans urgence :
 - **Réponse coupée :** trois fois en tout, une grosse réponse JSON s'est
   arrêtée en route chez le client Python, sans être reproduite ensuite
   (P5, P6 ; aucune au banc des correctifs) ; le banc la détecte et la
-  signale.
+  signale. Revu pendant les essais de la 0.2.0 : deux fois avec la 0.1.0
+  (dont une pendant 8 isochrones de 120 min à la fois, à 12 Go
+  d'empreinte), une fois avec le lot 2. Pas revu avec la 0.2.0 : 830
+  réponses de 14 Mo sans coupure. Cause inconnue.
 
 ## Journal
+
+### 2026-12-22 — Version 0.2.0 : mêmes réponses, plus vite, moins de mémoire (D28)
+
+**Fait**, en trois lots mis au point dans des copies du projet, puis
+reportés dans le dépôt :
+
+- **Lot 1** : *stall-on-demand* dans les trajets, seaux des matrices à la
+  taille de ce qui est atteint, plus de graphe des virages inversé,
+  écriture directe des nombres, `geometry=none` sans dépliage du chemin.
+- **Lot 2** : hiérarchie rangée une fois, dans l'ordre des rangs ; coûts
+  courts le long des tronçons ; index de rattachement par suites de
+  segments ; vérification du fichier sur tous les cœurs. Format 6.
+- **Lot 3** : isochrones (recherche par tranches de temps, état par pages,
+  nœuds numérotés le long d'une courbe de Hilbert, grille sur plusieurs
+  threads, contours sans table de hachage).
+- PHAST et `--phast-from-minutes` retirés ; image Docker sans système ;
+  cartes du README en WebP ; vérification de publication adaptée à une
+  image sans shell.
+
+**Mesuré** (France, mêmes points, un client ; médianes en ms, sauf
+5 000 × 5 000 : meilleur de 2)
+
+| | 0.1.0 | lot 1 + 2 | 0.2.0 |
+|---|---|---|---|
+| trajet sans géométrie (p99) | 2,10 (8,37) | 0,36 (0,55) | 0,29 (0,39) |
+| trajet avec géométrie (p99) | 2,86 (5,41) | 1,18 (2,27) | 0,85 (1,45) |
+| matrice 10 × 10, JSON | 12,0 | 1,7 | 1,6 |
+| matrice 100 × 100, JSON | 16,0 | 4,9 | 4,9 |
+| matrice 1 000 × 1 000, JSON / binaire | 123 / 86 | 67 / 53 | 69 / 50 |
+| matrice 5 000 × 5 000, JSON / binaire | 1 799 / 562 | 844 / 473 | 859 / 491 |
+| isochrones 15 et 60 min | 458 | 448 | 39 |
+| serveur prêt | 11,0 s | 4,9 s | 2,8 s |
+| empreinte au repos | 6,7 Go | 3,9 Go | 3,9 Go |
+| fichier | 5,06 Go | 3,69 Go | 3,69 Go |
+
+- D'un passage à l'autre, un trajet varie de 15 à 20 % (0,29 à 0,35 ms sans
+  géométrie, 0,85 à 1,00 ms avec) ; la machine n'était pas au repos complet
+  (indexation de Spotlight pendant une partie des mesures).
+- **Île-de-France** : trajet 0,37 → 0,17 ms, avec géométrie 0,51 → 0,26,
+  matrice 1 000 × 1 000 en JSON 81 → 49, isochrones 15 et 60 min 636 → 55 ;
+  fichier 234 → 179 Mo, repos 320 → 196 Mo.
+- **Sous charge** (France, `bench_server.sh`, la 0.1.0 recompilée et
+  repassée sur les mêmes points) : trajets 2 515 → 6 822 par seconde à 32
+  clients, isochrones de 60 min 9 → 85 par seconde à 8 clients ; 8
+  isochrones de 120 min à la fois : 12 → 6,8 Go au pire.
+- **Import** : France 311 à 330 s (365 à 422 s avec les lots 1 et 2),
+  Île-de-France 15,3 s. Pic d'empreinte 9,4 à 13,6 Go : la courbe de
+  mémoire du lot 2 et celle du lot 3 sont les mêmes, à 13 Go vers la 45e
+  seconde.
+- **Module Python**, Île-de-France : 100² en 2,2 ms, 1 000² en 25,5 ms,
+  5 000² en 287 ms.
+- **Image Docker** : 126 → 8,6 Mo, 35 → 3,6 Mo à télécharger.
+
+**Trouvé en chemin**
+
+- Un point de départ d'où ne partent que des ferries pouvait être hors de
+  sa propre isochrone : corrigé, le point lui-même compte toujours.
+- Le test des isochrones ne comptait pas les arrivées de ferry d'où aucune
+  route ne repart à temps ; il passait par chance avec sa graine (25 graines
+  sur 96 échouaient). Corrigé, puis essayé avec 192 graines : 188 passent,
+  4 tirent trop peu de points pour les seuils du test.
+- Le serveur n'écoute pas SIGTERM (points ouverts).
+
+**Validation**
+
+- Réponses de la 0.2.0 et de la 0.1.0 identiques à l'octet près, sur la
+  France et en Île-de-France : 1 000 trajets avec et sans géométrie,
+  matrices de 1 à 5 000 points en JSON et en binaire, 12 isochrones.
+- Matrices France contre la `table` d'OSRM : mêmes écarts qu'en 0.1.0
+  (0,02 % en médiane, 7 cellules sur 999 000 au-delà de 5 %).
+- Isochrones contre trajets, Île-de-France, 100 points, 15, 30 et 60 min :
+  29 700 comparaisons, aucune différence.
+- Import France identique à l'octet près sur quatre passages ; Monaco
+  identique sous macOS et dans l'image Linux.
+- `scripts/check.sh`, 11 tests du module Python, scénario Docker de la CI
+  rejoué en local (linux/arm64) avec la nouvelle image. L'image amd64
+  n'est construite et lancée que par la CI et par le workflow de
+  publication.
 
 ### 2026-12-22 — Visuels du README (D27)
 

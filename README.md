@@ -9,13 +9,13 @@ Corsica), built to feed optimisation problems: travel time and distance
 matrices first, then A → B routes, isochrones and geocoding on the French
 national address database (Base Adresse Nationale, BAN).
 
-- **Matrices**: 1,000 × 1,000 over all of France in 0.08 to 0.13 s over
-  HTTP on 8 cores, 9 to 17 times faster than OSRM's `table`, with a
+- **Matrices**: 1,000 × 1,000 over all of France in 0.05 to 0.07 s over
+  HTTP on 8 cores, 22 to 31 times faster than OSRM's `table`, with a
   median time gap of 0.02 % to OSRM. From Python, matrices come back as
   numpy arrays, computed in process.
-- **Routes**: about 3 ms with geometry across France; turn costs and turn
-  restrictions, barriers, ferries to Corsica and the islands.
-- **Isochrones**: GeoJSON polygons, by bounded Dijkstra or PHAST.
+- **Routes**: under 1 ms (median) with geometry across France; turn costs
+  and turn restrictions, barriers, ferries to Corsica and the islands.
+- **Isochrones**: GeoJSON polygons, one hour of driving in about 30 ms.
 - **Geocoding**: 99.5 to 100 % of BAN addresses found, typos included, in
   0.02 ms (median); batch and reverse geocoding.
 - **One profile**: car, fixed at import. No turn-by-turn instructions, map
@@ -25,8 +25,8 @@ national address database (Base Adresse Nationale, BAN).
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/route.jpg" alt="Route from Paris to Ajaccio on a map, through the Rhône valley to Nice, then by ferry to Corsica"></td>
-<td width="50%"><img src="docs/images/isochrones.jpg" alt="Areas reached by car from Paris in 15, 30, 45 and 60 minutes"></td>
+<td width="50%"><img src="docs/images/route.webp" alt="Route from Paris to Ajaccio on a map, through the Rhône valley to Nice, then by ferry to Corsica"></td>
+<td width="50%"><img src="docs/images/isochrones.webp" alt="Areas reached by car from Paris in 15, 30, 45 and 60 minutes"></td>
 </tr>
 <tr>
 <td>Paris → Ajaccio: 16 h 25 min and 1,189 km, the ferry from Nice included (<code>GET /route</code>).</td>
@@ -34,17 +34,17 @@ national address database (Base Adresse Nationale, BAN).
 </tr>
 </table>
 
-![Three delivery routes from Rungis across the south of Paris](docs/images/tours.jpg)
+![Three delivery routes from Rungis across the south of Paris](docs/images/tours.webp)
 
 *45 addresses of the BAN around Rungis, their 46 × 46 time matrix computed
-in process in 6 ms, and the routes of three vans solved by PyVRP in 10 s
+in process in 2 ms, and the routes of three vans solved by PyVRP in 10 s
 ([`tournees.py`](crates/routefr-py/examples/tournees.py)).*
 
-![Matrices: routefr 16 ms against 153 ms for OSRM at 100 × 100, 125 ms against 2.16 s at 1,000 × 1,000, 1.94 s against 21.9 s at 5,000 × 5,000](docs/images/matrices-en.svg)
+![Matrices: routefr 5 ms against 153 ms for OSRM at 100 × 100, 69 ms against 2.16 s at 1,000 × 1,000, 988 ms against 21.9 s at 5,000 × 5,000](docs/images/matrices-en.svg)
 
 ![Travel time gap to OSRM on 1,000 routes across France: median −0.01 %, 95 % within 0.07 %, largest 0.39 %](docs/images/accuracy-en.svg)
 
-![Route latency: with geometry, median 3.07 ms against 5.16 ms for OSRM; time and distance only, 1.82 ms against 2.35 ms](docs/images/routes-en.svg)
+![Route latency: with geometry, median 0.85 ms against 5.16 ms for OSRM; time and distance only, 0.29 ms against 2.35 ms](docs/images/routes-en.svg)
 
 Conditions, commands and every figure:
 [`docs/PERFORMANCES.md`](docs/PERFORMANCES.md). The images are made by
@@ -120,7 +120,7 @@ The Rust API documentation builds with `cargo doc --workspace --no-deps
 
 | crate | |
 |---|---|
-| `routefr-core` | CSR graph, reference Dijkstra, contraction hierarchies, matrices, isochrones, PHAST |
+| `routefr-core` | CSR graph, reference Dijkstra, contraction hierarchies, matrices, isochrones |
 | `routefr-osm` | OSM import, car profile, graph file, router; `routefr-osm` binary |
 | `routefr-server` | HTTP API (axum) and control page; `routefr-server`, `routefr-load` binaries |
 | `routefr-geocode` | BAN geocoding: address index, reverse geocoding; `routefr-geocode` binary |

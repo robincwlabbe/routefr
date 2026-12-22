@@ -48,8 +48,8 @@ France entière.
 
 ## P4 — Isochrones ✅
 
-- Dijkstra borné sur le graphe des virages ; PHAST essayé et gardé en
-  option pour les limites longues (D19).
+- Dijkstra borné sur le graphe des virages ; PHAST essayé, gardé un temps
+  en option, puis retiré en 0.2.0 (D19, D28).
 - Polygones : temps des routes atteintes reportés sur une grille, puis
   contours, au lieu d'une enveloppe concave des nœuds atteints (D18).
 - **Validation :** tout nœud atteint a un temps ≤ la limite ; contrôle visuel
@@ -167,10 +167,10 @@ France entière.
   Demande un format rangé par lignes (nouvelle version du binaire D6, JSON
   ligne par ligne) ; la limite de 25 millions de cases pourrait alors
   monter nettement.
-- Choix de la méthode d'isochrone par requête (`search=dijkstra|phast`), en
-  plus de l'option `--phast-from-minutes` du lancement.
-- Structure PHAST partagée entre les routeurs au lieu d'une copie par
-  routeur (estimé à 1 Go par routeur sur la France, à mesurer).
+- Contours d'isochrone simplifiés, en option : à 10 m près, le JSON de Paris
+  à 60 min passe de 2,5 à 1,2 Mo pour 12 ms de calcul de plus. Un point
+  atteint pourrait alors sortir du polygone de quelques mètres, ce que D18
+  exclut aujourd'hui.
 
 ### Distribution
 

@@ -1,4 +1,4 @@
-"""Visuals of the README: benchmark charts (SVG) and maps of API answers (PNG).
+"""Visuals of the README: benchmark charts (SVG) and maps of API answers (WebP).
 
     python3 -I scripts/readme_visuals.py charts
     python3 -I scripts/readme_visuals.py maps --server http://127.0.0.1:8080 \\
@@ -13,11 +13,12 @@ maps: asks a routefr-server that holds the France graph for a route (Paris to
 Ajaccio, ferry included) and for isochrones (Paris, 15 to 60 min), takes the
 delivery routes written by crates/routefr-py/examples/tournees.py --geojson,
 draws each on OpenStreetMap tiles and saves it with headless Chrome into
-docs/images/{route,isochrones,tours}.jpg (converted by macOS's sips). The
-pages, the PNG screenshots and Chrome's profile go to data/visuals/; the tiles come from tile.openstreetmap.org (a few dozen
-per map, within its usage policy).
+docs/images/{route,isochrones,tours}.webp (made by cwebp, of libwebp: `brew
+install webp` or `apt install webp`). The pages, the PNG screenshots and
+Chrome's profile go to data/visuals/; the tiles come from
+tile.openstreetmap.org (a few dozen per map, within its usage policy).
 
-Standard library only.
+Python's standard library only.
 """
 
 import argparse
@@ -49,16 +50,16 @@ FONT = "system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 
 # docs/PERFORMANCES.md, France: end-to-end HTTP matrices (best of 3), in ms.
 MATRICES = [  # (size, routefr 8 threads JSON, OSRM table JSON)
-    (100, 16, 153),
-    (1000, 125, 2160),
-    (5000, 1940, 21900),
+    (100, 5, 153),
+    (1000, 69, 2160),
+    (5000, 988, 21900),
 ]
 # docs/PERFORMANCES.md, France: one route at a time, median / p99, in ms.
 ROUTES = [  # (kind, stat, routefr, OSRM)
-    ("geometry", "median", 3.07, 5.16),
-    ("geometry", "p99", 5.12, 9.57),
-    ("plain", "median", 1.82, 2.35),
-    ("plain", "p99", 3.04, 3.86),
+    ("geometry", "median", 0.85, 5.16),
+    ("geometry", "p99", 1.45, 9.57),
+    ("plain", "median", 0.29, 2.35),
+    ("plain", "p99", 0.39, 3.86),
 ]
 
 TEXT = {
@@ -126,7 +127,7 @@ def duration(ms, lang):
     """A duration in ms, or in s from one second."""
     if ms >= 1000:
         return number(ms / 1000, lang, 2 if ms < 10000 else 1) + " s"
-    if ms >= 10:
+    if ms >= 10 or isinstance(ms, int):
         return number(ms, lang) + " ms"
     return number(ms, lang, 2) + " ms"
 
@@ -450,6 +451,8 @@ def chrome_path(given):
 
 
 def maps(args):
+    if not shutil.which("cwebp"):
+        sys.exit("cwebp not found: brew install webp, or apt install webp")
     IMAGES.mkdir(parents=True, exist_ok=True)
     WORK.mkdir(parents=True, exist_ok=True)
     server = args.server.rstrip("/")
@@ -483,13 +486,10 @@ def maps(args):
                 f"--virtual-time-budget={args.wait_ms}",
                 f"--screenshot={out}", f"http://127.0.0.1:{port}/{name}.html",
             ], check=True, capture_output=True)
-            final = IMAGES / f"{name}.jpg"
-            if shutil.which("sips"):  # macOS
-                subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions",
-                                str(args.quality), str(out), "--out", str(final)],
-                               check=True, capture_output=True)
-            else:
-                sys.exit(f"convert {out} to JPEG (quality {args.quality}) as {final}")
+            final = IMAGES / f"{name}.webp"
+            subprocess.run(["cwebp", "-quiet", "-m", "6", "-q", str(args.quality),
+                            "-resize", str(args.image_width), "0", str(out), "-o", str(final)],
+                           check=True)
             print(f"written: {final.relative_to(ROOT)}")
     finally:
         httpd.shutdown()
@@ -500,7 +500,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("charts", help="benchmark charts, SVG")
     c.add_argument("--results", default=str(ROOT / "data/compare/france-roads/results.csv"))
-    m = sub.add_parser("maps", help="maps of API answers, PNG")
+    m = sub.add_parser("maps", help="maps of API answers, WebP")
     m.add_argument("--server", default="http://127.0.0.1:8080",
                    help="a routefr-server holding the France graph")
     m.add_argument("--tours", help="GeoJSON written by tournees.py --geojson")
@@ -510,7 +510,8 @@ def main():
     m.add_argument("--height", type=int, default=760)
     m.add_argument("--scale", type=float, default=2)
     m.add_argument("--wait-ms", type=int, default=20000, help="time given to load the tiles")
-    m.add_argument("--quality", type=int, default=82, help="of the JPEG files")
+    m.add_argument("--quality", type=int, default=80, help="of the WebP files")
+    m.add_argument("--image-width", type=int, default=1600, help="of the WebP files, in pixels")
     args = parser.parse_args()
     charts(args) if args.command == "charts" else maps(args)
 

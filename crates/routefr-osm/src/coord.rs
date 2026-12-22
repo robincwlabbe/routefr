@@ -97,6 +97,43 @@ impl LocalPlane {
     }
 }
 
+/// Position of `(x, y)` along a Hilbert curve over a 2^16 × 2^16 grid.
+pub(crate) fn hilbert(mut x: u32, mut y: u32) -> u64 {
+    const N: u32 = 1 << 16;
+    let mut d = 0u64;
+    let mut s = N / 2;
+    while s > 0 {
+        let rx = u32::from(x & s > 0);
+        let ry = u32::from(y & s > 0);
+        d += u64::from(s) * u64::from(s) * u64::from((3 * rx) ^ ry);
+        if ry == 0 {
+            if rx == 1 {
+                x = N - 1 - x;
+                y = N - 1 - y;
+            }
+            std::mem::swap(&mut x, &mut y);
+        }
+        s /= 2;
+    }
+    d
+}
+
+/// Position of each of `coords` along a Hilbert curve over the box around
+/// them: numbers close to each other are places close to each other.
+pub(crate) fn along_curve(coords: &[Coord]) -> Vec<u64> {
+    let range = |of: fn(&Coord) -> i32| {
+        let (low, high) = (coords.iter().map(of).min(), coords.iter().map(of).max());
+        let low = i64::from(low.unwrap_or(0));
+        let span = (i64::from(high.unwrap_or(0)) - low).max(1);
+        move |x: i32| ((i64::from(x) - low) * 65535 / span) as u32
+    };
+    let (x, y) = (range(|c| c.lon_e7), range(|c| c.lat_e7));
+    coords
+        .iter()
+        .map(|c| hilbert(x(c.lon_e7), y(c.lat_e7)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +169,27 @@ mod tests {
         let paris = Coord::from_degrees(48.853, 2.3499);
         let lyon = Coord::from_degrees(45.7578, 4.8320);
         close(paris, lyon, 391_923.778, 2e-4);
+    }
+
+    #[test]
+    fn the_curve_goes_from_neighbor_to_neighbor() {
+        let mut cells: Vec<(u64, (i32, i32))> = (0..256).map(|k| (0, (k / 16, k % 16))).collect();
+        let coords: Vec<Coord> = cells
+            .iter()
+            .map(|&(_, (i, j))| Coord {
+                lat_e7: 480_000_000 + i * 1000,
+                lon_e7: -20_000_000 + j * 3000,
+            })
+            .collect();
+        for (cell, place) in cells.iter_mut().zip(along_curve(&coords)) {
+            cell.0 = place;
+        }
+        cells.sort_unstable();
+        for pair in cells.windows(2) {
+            let ((_, a), (_, b)) = (pair[0], pair[1]);
+            assert_eq!((a.0 - b.0).abs() + (a.1 - b.1).abs(), 1, "{a:?} then {b:?}");
+        }
+        assert_eq!(along_curve(&[]), []);
+        assert_eq!(along_curve(&coords[..1]).len(), 1);
     }
 }

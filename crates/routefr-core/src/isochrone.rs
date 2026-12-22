@@ -1,32 +1,33 @@
 //! Everything reachable within a time limit: Dijkstra stopped at the limit.
 //!
 //! Isochrones need the cost of every node reachable within a time limit
-//! from one point. A Dijkstra that stops once the cheapest queued node is
-//! beyond the limit settles exactly those nodes, with the costs of
-//! [`crate::dijkstra::many_to_all`] (time, then distance). Its state is an
-//! [`IdMap`], sized to what the search reaches: arrays over the turn graph
-//! of France cost 300 MB per search, an hour of driving reaches a fraction.
+//! from one point: those of [`crate::dijkstra::many_to_all`] (time, then
+//! distance) that are within it. No order between nodes is needed, only
+//! final costs, so nodes wait in buckets of about a second instead of a
+//! heap. Buckets are emptied one after the other; a node improved by
+//! another of its bucket goes back into it, which is rare: most edges take
+//! longer than a bucket lasts.
+//!
+//! Costs are kept by pages of neighboring nodes: the memory of a search
+//! goes with the area it reaches (7 MB for an hour from Paris), when the
+//! graph numbers its nodes from place to place.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-
+use crate::ch::{INFINITY, Weight, pack_cost, unpack};
 use crate::dijkstra::Cost;
 use crate::graph::{Graph, NodeId};
-use crate::id_map::IdMap;
+use crate::page_map::PageMap;
 
-const UNREACHED: Cost = Cost {
-    time_ms: u64::MAX,
-    distance_m: u64::MAX,
-};
+/// Time each bucket spans.
+const BUCKET_MS: u64 = 1 << 10;
 
 /// Reusable state of a Dijkstra bounded in time.
 pub struct BoundedSearch<'g> {
     graph: &'g Graph,
-    /// Best cost of each node reached, and whether it is settled.
-    best: IdMap<(Cost, bool)>,
-    heap: BinaryHeap<Reverse<(Cost, NodeId)>>,
-    /// Nodes settled by the last run, in the order they were settled.
-    reached: Vec<(NodeId, Cost)>,
+    limit_ms: u64,
+    /// Best cost found for each node touched: final if within the limit.
+    best: PageMap<Weight>,
+    /// Nodes to relax, with the cost they had when they were put there.
+    buckets: Vec<Vec<(Weight, NodeId)>>,
 }
 
 impl<'g> BoundedSearch<'g> {
@@ -34,9 +35,9 @@ impl<'g> BoundedSearch<'g> {
     pub fn new(graph: &'g Graph) -> Self {
         Self {
             graph,
-            best: IdMap::new(),
-            heap: BinaryHeap::new(),
-            reached: Vec::new(),
+            limit_ms: 0,
+            best: PageMap::new(graph.num_nodes(), INFINITY),
+            buckets: Vec::new(),
         }
     }
 
@@ -45,58 +46,62 @@ impl<'g> BoundedSearch<'g> {
         self.graph
     }
 
-    /// Settles, from the best of `sources` (each with its starting cost),
-    /// every node whose cost takes at most `limit_ms` milliseconds. Returns
-    /// them with their cost, cheapest first.
+    /// Finds, from the best of `sources` (each with its starting cost), the
+    /// cost of every node that takes at most `limit_ms` milliseconds.
     ///
     /// # Panics
-    /// If a source is not a node of the graph.
-    pub fn run(&mut self, sources: &[(NodeId, Cost)], limit_ms: u64) -> &[(NodeId, Cost)] {
+    /// If a source is not a node of the graph, or its cost does not fit in
+    /// `u32` milliseconds and meters.
+    pub fn run(&mut self, sources: &[(NodeId, Cost)], limit_ms: u64) {
+        self.limit_ms = limit_ms;
         self.best.clear();
-        self.heap.clear();
-        self.reached.clear();
         let n = self.graph.num_nodes();
         for &(s, c) in sources {
             assert!((s as usize) < n, "source {s} is not a node");
-            self.improve(s, c);
+            self.improve(s, pack_cost(c));
         }
-        while let Some(Reverse((cost, v))) = self.heap.pop() {
-            if cost.time_ms > limit_ms {
-                break;
+        let mut b = 0;
+        while b < self.buckets.len() {
+            while let Some((d, v)) = self.buckets[b].pop() {
+                // Improved since: relaxed at its better cost instead.
+                if self.best.get(v) != d {
+                    continue;
+                }
+                for e in self.graph.out_edges(v) {
+                    let step = u64::from(e.time_ms) << 32 | u64::from(e.distance_m);
+                    self.improve(e.to, d.saturating_add(step));
+                }
             }
-            let state = self.best.get_mut(v).expect("queued nodes are reached");
-            if std::mem::replace(&mut state.1, true) {
-                continue;
-            }
-            self.reached.push((v, cost));
-            for e in self.graph.out_edges(v) {
-                let step = Cost {
-                    time_ms: e.time_ms.into(),
-                    distance_m: e.distance_m.into(),
-                };
-                self.improve(e.to, cost + step);
-            }
+            b += 1;
         }
-        &self.reached
     }
 
-    /// Cost of `v` if the last run settled it.
+    /// Cost of `v` if it is within the limit of the last run.
     pub fn cost(&self, v: NodeId) -> Option<Cost> {
-        self.best
-            .get(v)
-            .and_then(|(cost, settled)| settled.then_some(cost))
+        let w = self.best.get(v);
+        (w != INFINITY && w >> 32 <= self.limit_ms).then(|| unpack(w))
     }
 
-    /// Nodes settled by the last run, cheapest first.
-    pub fn reached(&self) -> &[(NodeId, Cost)] {
-        &self.reached
+    /// Nodes the last run touched, in increasing order: those within the
+    /// limit with their cost, and those an edge from them leads to, with
+    /// the best cost through such an edge.
+    pub fn touched(&self) -> impl Iterator<Item = (NodeId, Cost)> + '_ {
+        self.best.iter().map(|(v, w)| (v, unpack(w)))
     }
 
-    fn improve(&mut self, v: NodeId, cost: Cost) {
-        let slot = self.best.get_or_insert(v, (UNREACHED, false));
-        if cost < slot.0 {
-            slot.0 = cost;
-            self.heap.push(Reverse((cost, v)));
+    fn improve(&mut self, v: NodeId, w: Weight) {
+        let slot = self.best.get_mut(v);
+        if w >= *slot {
+            return;
+        }
+        *slot = w;
+        let time = w >> 32;
+        if time <= self.limit_ms {
+            let b = (time / BUCKET_MS) as usize;
+            if b >= self.buckets.len() {
+                self.buckets.resize_with(b + 1, Vec::new);
+            }
+            self.buckets[b].push((w, v));
         }
     }
 }
@@ -142,16 +147,32 @@ mod tests {
                     })
                     .collect();
                 let limit = rng.below(150);
-                let found = search.run(&sources, limit).to_vec();
+                search.run(&sources, limit);
                 let expected = many_to_all(&g, &sources);
                 for (v, e) in expected.iter().enumerate() {
                     let within = e.filter(|c| c.time_ms <= limit);
                     assert_eq!(search.cost(v as NodeId), within, "node {v}, limit {limit}");
                 }
-                let count = expected.iter().flatten().filter(|c| c.time_ms <= limit);
-                assert_eq!(found.len(), count.count());
-                assert!(found.windows(2).all(|w| w[0].1 <= w[1].1), "cheapest first");
-                reached += found.len();
+                // Nodes beyond the limit are touched by an edge from within.
+                let best_edge_into = |v: NodeId| {
+                    let from = |u: NodeId| {
+                        let cost = search.cost(u)?;
+                        let into = g.out_edges(u).filter(|e| e.to == v);
+                        into.map(|e| Cost {
+                            time_ms: cost.time_ms + u64::from(e.time_ms),
+                            distance_m: cost.distance_m + u64::from(e.distance_m),
+                        })
+                        .min()
+                    };
+                    let started = sources.iter().filter(|s| s.0 == v).map(|s| s.1);
+                    (0..n as NodeId).filter_map(from).chain(started).min()
+                };
+                let touched: Vec<_> = search.touched().collect();
+                let every: Vec<_> = (0..n as NodeId)
+                    .filter_map(|v| best_edge_into(v).map(|c| (v, c)))
+                    .collect();
+                assert_eq!(touched, every);
+                reached += touched.iter().filter(|(_, c)| c.time_ms <= limit).count();
             }
         }
         assert!(reached > 20_000, "only {reached} nodes reached");

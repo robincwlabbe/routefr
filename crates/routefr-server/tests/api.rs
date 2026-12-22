@@ -6,8 +6,8 @@ use std::sync::Arc;
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use routefr_osm::{
-    Coord, NodeRules, OsmRoads, ReachGrid, ReachSearch, RestrictionKind, RoadGraph, RoadWay,
-    TurnRestriction, WayRules, build_road_graph, output, write_matrix,
+    Coord, NodeRules, OsmRoads, ReachGrid, RestrictionKind, RoadGraph, RoadWay, TurnRestriction,
+    WayRules, build_road_graph, output, write_matrix,
 };
 use routefr_server::{Config, Service, app};
 use tower::ServiceExt;
@@ -350,12 +350,8 @@ async fn matrices_are_the_routers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn isochrones_are_the_librarys() {
-    let dijkstra = service(Config::default());
-    let phast = service(Config {
-        phast_from_minutes: Some(1),
-        ..Config::default()
-    });
-    let mut router = dijkstra.router();
+    let service = service(Config::default());
+    let router = service.router();
     let mut rng = Rng(3);
     for (round, point) in points(&mut rng, 30).iter().enumerate() {
         let minutes: &[u64] = [&[1, 2][..], &[1], &[3, 1, 2]][round % 3];
@@ -364,8 +360,8 @@ async fn isochrones_are_the_librarys() {
         sorted.sort_unstable();
         let source = router.snap_source(*point).unwrap();
         let longest = *sorted.last().unwrap();
-        let reach = router.reach_with(source, longest * 60_000, ReachSearch::Dijkstra);
-        let grid = ReachGrid::new(dijkstra.graph(), &reach, cell);
+        let reach = router.reach(source, longest * 60_000);
+        let grid = ReachGrid::new(service.graph(), &reach, cell, 1);
         let isochrones: Vec<_> = sorted.iter().map(|&m| grid.isochrone(m * 60_000)).collect();
         let expected = output::isochrone_geojson(&source, &isochrones);
 
@@ -375,22 +371,15 @@ async fn isochrones_are_the_librarys() {
             lon_lat(point),
             list.join(",")
         );
-        for (service, search) in [(&dijkstra, "dijkstra"), (&phast, "phast")] {
-            let (status, headers, body) = get(service, &uri).await;
-            ok(status, &headers, &body);
-            assert_eq!(headers[header::CONTENT_TYPE], "application/geo+json");
-            let timing = headers["server-timing"].to_str().unwrap();
-            assert!(
-                timing.ends_with(&format!(", search;desc={search}")),
-                "{timing}"
-            );
-            assert_eq!(text(&body), expected);
-        }
+        let (status, headers, body) = get(&service, &uri).await;
+        ok(status, &headers, &body);
+        assert_eq!(headers[header::CONTENT_TYPE], "application/geo+json");
+        assert_eq!(text(&body), expected);
     }
     // The default limits.
     let point = points(&mut rng, 1)[0];
     let (status, headers, body) =
-        get(&dijkstra, &format!("/isochrone?point={}", lon_lat(&point))).await;
+        get(&service, &format!("/isochrone?point={}", lon_lat(&point))).await;
     ok(status, &headers, &body);
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let minutes: Vec<f64> = json["features"]

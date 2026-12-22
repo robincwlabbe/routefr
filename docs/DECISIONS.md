@@ -24,7 +24,7 @@ particuliers. La France tient sur une machine et la BAN couvre le géocodage.
 - On minimise le temps ; à temps égal, la distance. Le résultat est donc
   déterministe et comparable entre algorithmes.
 
-## D4 — Contraction Hierarchies : implémentation maison — adoptée (P2)
+## D4 — Contraction Hierarchies : implémentation maison — adoptée (P2 ; rangement revu en D28)
 
 **Choix.** Implémentation maison dans `routefr-core` (`ch.rs`, 690 lignes
 hors tests), plutôt que `fast_paths` :
@@ -413,7 +413,9 @@ somme de contrôle FNV-1a 64 bits. Le format est décrit dans
 format est simple, stable, lisible depuis d'autres langages, et se charge en
 une lecture. Toute évolution incrémente la version ; un fichier d'une autre
 version est refusé, on réimporte. La version 4 (P6, D21) ajoute l'index de
-rattachement et remplace FNV-1a par une somme de contrôle plus rapide.
+rattachement et remplace FNV-1a par une somme de contrôle plus rapide, la
+version 5 les ferries (D23). La version 6 (0.2.0, D28) range les mêmes
+données plus serré.
 
 ## D15 — Plus grande composante fortement connexe — adoptée
 
@@ -430,7 +432,7 @@ composante sans en venir (départ seulement) et ceux qui en viennent sans y
 mener (arrivée seulement). La garantie devient : de tout point de départ
 possible à tout point d'arrivée possible, il existe un trajet.
 
-## D16 — Accrochage au réseau : `rstar`, segments, projection conforme — adoptée (index remplacé par D21)
+## D16 — Accrochage au réseau : `rstar`, segments, projection conforme — adoptée (index remplacé par D21, puis D28)
 
 **Index.** *Remplacé en P6 par un R-tree compact maison, rangé dans le
 fichier du graphe (D21) ; la géométrie, les coûts partiels et les points sur
@@ -473,7 +475,7 @@ l'index, et le trajet devait passer par ce tronçon (à Monaco, 178 s au lieu
 de 78 s pour une paire ; OSRM : 77 s). Les points de géométrie
 intermédiaires ne sont pas concernés : un seul tronçon y passe.
 
-## D17 — Matrices : algorithme à seaux sur la CH du graphe des virages — adoptée
+## D17 — Matrices : algorithme à seaux sur la CH du graphe des virages — adoptée (seaux revus en D28)
 
 **Algorithme** (`routefr-core/src/matrix.rs`). Chaque cible lance une
 recherche montante arrière et dépose, à chaque nœud atteint, une entrée
@@ -505,7 +507,7 @@ octets par nœud atteint par cible. Pour la France entière, le tableau par
 thread sera à revoir (table de hachage ou marquage par génération), avec la
 mémoire de l'import (P6).
 
-## D18 — Isochrones : Dijkstra borné, temps sur une grille, contours — adoptée
+## D18 — Isochrones : Dijkstra borné, temps sur une grille, contours — adoptée (calcul revu en D28)
 
 **Ce qui est atteint** (`Router::reach`). Un Dijkstra sur le graphe des
 virages (pas sur la CH), lancé depuis les états de départ du point rattaché
@@ -518,7 +520,8 @@ début, d'où le temps en n'importe quel point de route (`Router::time_at`) :
 c'est celui du trajet A→B vers ce point, vérifié sur réseaux aléatoires et
 sur données réelles. Le Dijkstra borné reste rapide à l'échelle d'un
 département (voir `SUIVI.md`). PHAST, essayé ensuite, donne le même
-résultat et va plus vite pour les limites longues (D19).
+résultat et allait plus vite pour les limites longues (D19) ; il a été
+retiré en 0.2.0, comme la file à tas de ce Dijkstra (D28).
 
 **Polygones** (`isochrone.rs`, `contour.rs`). La feuille de route prévoyait
 une enveloppe concave des nœuds atteints. On fait autrement :
@@ -557,7 +560,11 @@ il vaut mieux rattacher le client au réseau et lire son temps
 est demandé (API, P5), on pourra boucher les petits trous ou élargir le
 rayon, sans toucher au calcul des temps.
 
-## D19 — PHAST : essayé, gardé en option pour les isochrones longues — adoptée
+## D19 — PHAST : essayé, gardé en option pour les isochrones longues — retirée en 0.2.0 (D28)
+
+*Le Dijkstra borné de la 0.2.0 va plus vite que PHAST à toutes les durées,
+sur le graphe qui lui était le plus favorable ; PHAST et son option ont été
+retirés (D28). Le texte ci-dessous est celui de la 0.1.0.*
 
 **Ce que c'est** (`routefr-core/src/phast.rs`). PHAST (Delling, Goldberg,
 Nowatzyk et Werneck, 2011) donne le coût d'une source vers tous les nœuds
@@ -642,13 +649,11 @@ Dijkstra borné reste la méthode par défaut :
   422 pour un corps JSON illisible), `TooFar` (400), `NoRoute` (404),
   `TooBig` (413), `Internal` (500).
 - `Server-Timing: compute;dur=<ms>` sur chaque réponse : le temps de calcul
-  seul, sans le réseau ni l'attente ; et pour les isochrones, la recherche
-  utilisée (`search;desc=dijkstra` ou `phast`).
+  seul, sans le réseau ni l'attente. (La 0.1.0 y ajoutait la recherche
+  utilisée par les isochrones.)
 - Limites réglables au lancement : taille des matrices (25 millions de
   cellules), distance de rattachement (5 km), durée des isochrones
   (120 min), maille minimale (50 m, qui borne la taille de la grille).
-  PHAST n'est utilisé que si on le demande (`--phast-from-minutes`) : il
-  coûte de la mémoire à chaque routeur (D19).
 
 **Concurrence.** Un `Router` garde son espace de recherche (des tableaux
 de la taille du graphe ; depuis D22, des tables qui grandissent selon la
@@ -676,7 +681,7 @@ téléchargé dans le projet, l'usage est léger (débogage) et l'attribution
 est affichée. Trois modes : trajet, isochrone, rattachement, avec des
 points que l'on déplace à la souris.
 
-## D21 — France entière : import économe, contraction parallèle, démarrage rapide — adoptée (P6)
+## D21 — France entière : import économe, contraction parallèle, démarrage rapide — adoptée (P6 ; index et chargement revus en D28)
 
 **Mémoire de l'import.** La première mesure en Île-de-France donnait
 1,3 Go de pic : extrapolé à la France (19 fois plus d'états), environ
@@ -793,7 +798,7 @@ paires des Alpes-Maritimes (deux temps diffèrent de 0,1 s, un arrondi).
 Sur la France, sans machine virtuelle, l'extraction prend 15 min 27 s
 avec 10,1 Go au plus (macOS compresse et pagine le reste).
 
-## D22 — État des recherches clairsemé, isochrones bornées en nombre — adoptée (après P6)
+## D22 — État des recherches clairsemé, isochrones bornées en nombre — adoptée (après P6 ; isochrones revues en D28)
 
 **Problème** (mesuré en P6 sur la France). Les recherches gardaient leur
 état dans des tableaux à la taille du graphe (17,9 millions d'états) :
@@ -1007,7 +1012,7 @@ sept façons ; `routefr-geocode check`) :
 - Le score n'est pas celui de l'API de la BAN : mêmes champs, autre
   classement.
 
-## D25 — Publication : double licence, README anglais, image Docker — adoptée (P9)
+## D25 — Publication : double licence, README anglais, image Docker — adoptée (P9 ; image revue en D28)
 
 **Licence du code : MIT ou Apache 2.0, au choix** (choix de
 l'utilisateur). C'est la convention de l'écosystème Rust : la plupart
@@ -1030,7 +1035,7 @@ privés). Aucune dépendance ajoutée.
 **Image Docker.** Construction en deux étapes : `rust:1.100-slim-bookworm`
 compile les binaires, `debian:bookworm-slim` les porte (126 Mo, dont
 97 Mo pour Debian), sous un utilisateur sans droits, les données dans un
-volume. Une image `distroless` ou `scratch` gagnerait une centaine de
+volume. *(Remplacé en 0.2.0 par une image `scratch`, D28.)* Une image `distroless` ou `scratch` gagnerait une centaine de
 Mo, mais sans shell pour déboguer ni pour les commandes d'import ; la
 taille des graphes (5 Go pour la France) rend ce gain négligeable. Le
 serveur y écoute sur `0.0.0.0:8080` ; hors conteneur, il garde
@@ -1096,6 +1101,106 @@ réponse du serveur dedans, photographiée par Chrome sans fenêtre
 (`--headless`), sur les tuiles d'OpenStreetMap passées en gris pour que
 le tracé ressorte. Ce sont de vraies réponses (`/route`, `/isochrone`,
 et les tournées de `tournees.py`), sur le graphe de la France. Les
-tuiles ont leur mention dans l'image ; JPEG plutôt que PNG (0,6 à 0,8 Mo
-au lieu de 2,5 à 3,2 Mo par carte), par `sips` de macOS. Chrome n'est pas
-une dépendance du projet : seulement de ce script, à lancer à la main.
+tuiles ont leur mention dans l'image. WebP de 1 600 pixels de large,
+qualité 80 (0,17 à 0,20 Mo par carte), plutôt que le JPEG d'abord choisi
+(0,64 à 0,75 Mo) ou le PNG (3 Mo), par `cwebp` (libwebp). Chrome et
+`cwebp` ne sont pas des dépendances du projet : seulement de ce script, à
+lancer à la main.
+
+## D28 — Version 0.2.0 : mêmes réponses, moins de mémoire, plus vite — adoptée
+
+**Démarche.** Une relecture critique de la 0.1.0 (temps, mémoire, taille
+des fichiers et de l'image) a donné trois lots, chacun mis au point dans
+une copie du projet et accepté seulement si toutes les réponses restaient
+identiques à l'octet près : 1 000 trajets avec et sans géométrie, matrices
+de 1 × 1 à 5 000 × 5 000, 12 isochrones, en Île-de-France et sur la
+France. Les chiffres avant et après sont dans le
+[`CHANGELOG`](../CHANGELOG.md), le détail dans `SUIVI.md`. Aucune
+dépendance ajoutée.
+
+**Hiérarchie de contraction** (`routefr-core/src/ch.rs`). La 0.1.0 gardait
+une table d'arêtes et, à part, des listes de numéros d'arêtes par nœud :
+chaque arête lue coûtait deux accès dispersés. Les nœuds sont maintenant
+renumérotés par *position* (le rang le plus haut d'abord) et chaque arête
+est rangée une fois, dans la liste de son extrémité la plus basse, en 16
+octets : l'autre extrémité, le temps, la distance et le nœud qu'un
+raccourci enjambe. Les deux moitiés d'un raccourci se retrouvent dans les
+listes de ce nœud. Trajets et matrices lisent les mêmes listes. Elles sont
+vérifiées au chargement, sur tous les cœurs.
+
+**Trajets.** *Stall-on-demand* dans la recherche bidirectionnelle, comme
+dans les matrices (D17), avec la même inégalité stricte.
+`geometry=none` s'arrête au coût, que la recherche donne déjà : le chemin
+n'est plus déplié. Le graphe des virages inversé, gardé par chaque serveur
+pour trouver les virages qui entrent dans un état, est remplacé par la
+liste des arêtes entrantes de chaque nœud.
+
+**Matrices.** Les seaux étaient indexés par nœud du graphe : 144 Mo et
+8 ms par matrice sur la France, même pour 1 × 1. Ils ne contiennent plus
+que les positions atteintes, dans une table (D22), partagée en autant de
+parts que de threads (position modulo le nombre de threads) pour être
+construite en parallèle.
+
+**Coûts le long des tronçons** (`routefr-osm/src/costs.rs`). La plupart
+des tronçons n'ont aucune pénalité de nœud : un temps et une distance par
+point suffisent. Les autres ont une entrée dans une table à part, trouvée
+par un vecteur de bits. France : 0,43 Go au lieu de 0,87.
+
+**Rattachement** (`snap.rs`). Les feuilles de l'index sont des suites de 8
+segments au plus d'un même tronçon, au lieu d'un segment ; leurs extrémités
+sont relues dans la géométrie. Un test compare désormais l'index à un
+parcours de tous les segments.
+
+**Isochrones**, en trois étapes :
+
+- *Recherche* (`routefr-core/src/isochrone.rs`). Seuls les coûts finaux
+  comptent, pas l'ordre des nœuds : la file à tas est remplacée par des
+  tranches de 1 024 ms, vidées l'une après l'autre. Les coûts sont rangés
+  par pages de 1 024 nœuds voisins (`PageMap`) au lieu d'une table de
+  hachage. Cela suppose que des nœuds voisins sur le terrain aient des
+  numéros voisins : **l'import les numérote le long d'une courbe de
+  Hilbert**, et range les tronçons dans le même ordre. Paris à 60 min :
+  112 ms, puis 76 avec la numérotation, puis 28 avec les pages, et 7 Mo
+  d'état au lieu de 127.
+- *Grille*. Les échantillons sont écrits au fil du parcours de chaque
+  route ; les arêtes sont partagées en blocs, chacun rempli par un thread
+  dans une petite grille à lui, puis réunies. Le résultat ne dépend pas du
+  découpage (testé). Les threads sont ceux de `--matrix-threads` : à 60 min
+  en Île-de-France, 128 ms sur un thread, 57 sur huit. Sous charge, à 8
+  clients, huit threads restent meilleurs qu'un seul (179 ms contre 255 en
+  médiane, 4 isochrones à la fois) : pas de réglage de plus.
+- *Contours* (`contour.rs`). Les anneaux sont suivis sur des lignes de bits
+  au lieu d'une table de hachage de segments ; un trou appartient au
+  contour qui le précède sur sa ligne.
+
+**PHAST retiré** (D19). Il ne gagnait que sur les longues durées d'un
+graphe régional. La nouvelle recherche y va deux fois plus vite que lui
+(Île-de-France : 39 ms contre 72 à 60 min, 54 contre 107 à 120 min), sans
+mémoire de plus. Le garder aurait coûté une option, un module et un second
+chemin à tester. La vérification reste double : le Dijkstra de référence,
+et les trajets vers les points atteints.
+
+**Bibliothèque.** Plusieurs signatures changent (liste dans le
+`CHANGELOG`) et le format de fichier passe à 6 : d'où 0.2.0 et non 0.1.1.
+
+**Image Docker sans système** (remplace le choix de D25). L'image ne porte
+plus que les quatre programmes, sans leurs informations de débogage, les
+bibliothèques C qu'ils chargent (celles de l'étape de compilation, avec
+leurs licences) et un utilisateur : 8,6 Mo au lieu de 126, 3,6 au lieu de
+35 à télécharger. Moins de paquets, c'est aussi moins de failles à suivre.
+D25 jugeait ce gain négligeable devant la taille des graphes ; il compte
+pour les mises à jour, où seul le programme change. Contrepartie acceptée :
+pas de shell dans le conteneur (`docker debug`, `docker cp` et `docker
+logs` restent). Une compilation statique avec musl n'a pas été essayée :
+elle ôterait les bibliothèques C, mais changerait d'allocateur.
+
+**Compromis et limites.**
+
+- La numérotation de Hilbert semble coûter jusqu'à 4 % aux plus grandes
+  matrices (5 000 × 5 000 en binaire : 473 ms avant elle, 489 à 493
+  après), sans cause trouvée ; elles restent 13 % plus rapides qu'en 0.1.0.
+- Le pic de l'import ne bouge pas (9,4 à 13,6 Go) : il vient du début de
+  la contraction, que ces lots n'ont pas changé.
+- Essayé et écarté : simplifier les contours à 10 m près, qui diviserait
+  par deux le GeoJSON mais pourrait laisser dehors un point atteint (D18).
+  Rangé dans les options de la feuille de route.

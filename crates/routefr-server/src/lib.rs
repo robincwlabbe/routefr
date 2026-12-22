@@ -21,8 +21,7 @@
 //! - `GET /`: the debug page
 //!
 //! Errors are JSON: `{"code": "...", "message": "..."}`. Every answer gives
-//! its computing time in a `Server-Timing` header (`compute;dur=<ms>`), and
-//! isochrones the search used (`search;desc=dijkstra` or `phast`).
+//! its computing time in a `Server-Timing` header (`compute;dur=<ms>`).
 //!
 //! Geocoding needs an address index (`Service::with_geocoder`); without
 //! one, its endpoints answer `501 NoGeocoder`.
@@ -43,10 +42,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router as Routes};
+use routefr_core::Cost;
 use routefr_geocode::{Found, Geocoder};
 use routefr_osm::{
-    Coord, ReachGrid, ReachSearch, RoadGraph, Route, Router, RouterIndex, Snapped, output,
-    write_matrix,
+    Coord, ReachGrid, RoadGraph, Router, RouterIndex, Snapped, output, write_matrix,
 };
 use serde::Deserialize;
 use tokio::sync::Semaphore;
@@ -73,10 +72,10 @@ pub struct Config {
     /// Requests computed at the same time, each on its own router.
     pub workers: usize,
     /// Isochrones computed at the same time, among the `workers`: a
-    /// two-hour isochrone of France takes seconds and hundreds of
-    /// megabytes.
+    /// two-hour isochrone of France takes tenths of a second and hundreds
+    /// of megabytes.
     pub isochrones: usize,
-    /// Threads of each matrix.
+    /// Threads of each matrix, and of the grid of each isochrone.
     pub matrix_threads: usize,
     /// Largest matrix, in cells.
     pub max_matrix_cells: usize,
@@ -86,10 +85,6 @@ pub struct Config {
     pub max_isochrone_minutes: u64,
     /// Smallest isochrone grid cell, in meters: it bounds the grid's size.
     pub min_isochrone_cell_m: f64,
-    /// Isochrones whose longest limit is at least this many minutes are
-    /// searched with PHAST (D19), the others with a bounded Dijkstra;
-    /// `None`: never PHAST.
-    pub phast_from_minutes: Option<u64>,
     /// Most addresses in one `POST /geocode`.
     pub max_geocode_queries: usize,
 }
@@ -105,7 +100,6 @@ impl Default for Config {
             max_snap_m: 5_000.0,
             max_isochrone_minutes: 120,
             min_isochrone_cell_m: 50.0,
-            phast_from_minutes: None,
             max_geocode_queries: 10_000,
         }
     }
@@ -321,18 +315,8 @@ impl IntoResponse for ApiError {
 
 /// A successful answer, with its computing time.
 fn reply(content_type: &'static str, body: impl Into<Body>, compute: Duration) -> Response {
-    reply_with(content_type, body, compute, "")
-}
-
-/// [`reply`], with more `Server-Timing` entries (`, name;desc=...`).
-fn reply_with(
-    content_type: &'static str,
-    body: impl Into<Body>,
-    compute: Duration,
-    timing: &str,
-) -> Response {
     let mut response = ([(header::CONTENT_TYPE, content_type)], body.into()).into_response();
-    let timing = format!("compute;dur={:.3}{timing}", compute.as_secs_f64() * 1000.0);
+    let timing = format!("compute;dur={:.3}", compute.as_secs_f64() * 1000.0);
     if let Ok(value) = HeaderValue::from_str(&timing) {
         response.headers_mut().insert("server-timing", value);
     }
@@ -433,7 +417,6 @@ async fn info(State(service): State<Arc<Service>>) -> Response {
         "max_snap_m": c.max_snap_m,
         "max_isochrone_minutes": c.max_isochrone_minutes,
         "min_isochrone_cell_m": c.min_isochrone_cell_m,
-        "phast_from_minutes": c.phast_from_minutes,
         "max_geocode_queries": c.max_geocode_queries,
         "geocoder": service.geocoder.map(|g| {
             let s = g.stats();
@@ -471,7 +454,7 @@ async fn snap(
 }
 
 /// How a route's geometry is given.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Geometry {
     GeoJson,
     Polyline6,
@@ -500,31 +483,46 @@ async fn route(
         .run(move |router| {
             let source = snap_point(router, from, true, max_m, "from")?;
             let target = snap_point(router, to, false, max_m, "to")?;
-            let route = router.route_between(source, target).ok_or(ApiError {
+            let ends = [(from, &source), (to, &target)];
+            // Without its shape, a route is only a cost: the search is
+            // enough, and the path is never unpacked.
+            let json = if geometry == Geometry::None {
+                let search = router.search(source, target);
+                let cost = router.shortest_path_cost(&search);
+                cost.map(|cost| route_json(cost, ends, &[], geometry))
+            } else {
+                let route = router.route_between(source, target);
+                route.map(|r| route_json(r.cost, ends, &r.geometry, geometry))
+            };
+            json.ok_or(ApiError {
                 status: StatusCode::NOT_FOUND,
                 code: "NoRoute",
                 message: "no route between these points".into(),
-            })?;
-            Ok(route_json(&route, from, to, geometry))
+            })
         })
         .await?;
     Ok(reply(JSON, body, compute))
 }
 
 /// `{"duration_ms":..,"distance_m":..,"source":..,"target":..,"geometry":..}`.
-fn route_json(route: &Route, from: Coord, to: Coord, geometry: Geometry) -> String {
+fn route_json(
+    cost: Cost,
+    [(from, source), (to, target)]: [(Coord, &Snapped); 2],
+    points: &[Coord],
+    geometry: Geometry,
+) -> String {
     let mut s = format!(
         r#"{{"duration_ms":{},"distance_m":{},"source":{},"target":{}"#,
-        route.cost.time_ms,
-        route.cost.distance_m,
-        output::snapped_point(&from, &route.source),
-        output::snapped_point(&to, &route.target)
+        cost.time_ms,
+        cost.distance_m,
+        output::snapped_point(&from, source),
+        output::snapped_point(&to, target)
     );
     let written = match geometry {
-        Geometry::GeoJson => write!(s, r#","geometry":{}"#, output::line_string(&route.geometry)),
+        Geometry::GeoJson => write!(s, r#","geometry":{}"#, output::line_string(points)),
         Geometry::Polyline6 => {
             // The polyline alphabet has a backslash: escape it.
-            let line = serde_json::Value::from(output::polyline6(&route.geometry));
+            let line = serde_json::Value::from(output::polyline6(points));
             write!(s, r#","geometry":{line}"#)
         }
         Geometry::None => Ok(()),
@@ -667,11 +665,8 @@ async fn isochrone(
             config.min_isochrone_cell_m
         )));
     }
-    let search = match config.phast_from_minutes {
-        Some(from) if longest >= from => ReachSearch::Phast,
-        _ => ReachSearch::Dijkstra,
-    };
     let max_m = config.max_snap_m;
+    let threads = config.matrix_threads;
     // Taken before a worker, so that waiting isochrones hold none.
     let _isochrone = service
         .isochrone_permits
@@ -682,22 +677,13 @@ async fn isochrone(
         .run(move |router| {
             let source = snap_point(router, point, true, max_m, "point")?;
             let limits: Vec<u64> = minutes.iter().map(|m| m * 60_000).collect();
-            let reach = router.reach_with(source, longest * 60_000, search);
-            let grid = ReachGrid::new(router.graph(), &reach, cell_m);
+            let reach = router.reach(source, longest * 60_000);
+            let grid = ReachGrid::new(router.graph(), &reach, cell_m, threads);
             let isochrones: Vec<_> = limits.iter().map(|&l| grid.isochrone(l)).collect();
             Ok(output::isochrone_geojson(&source, &isochrones))
         })
         .await?;
-    let name = match search {
-        ReachSearch::Dijkstra => "dijkstra",
-        ReachSearch::Phast => "phast",
-    };
-    Ok(reply_with(
-        GEOJSON,
-        body,
-        compute,
-        &format!(", search;desc={name}"),
-    ))
+    Ok(reply(GEOJSON, body, compute))
 }
 
 /// A geocoding result: the fields of the BAN API, `type` for the kind, the

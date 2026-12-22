@@ -74,7 +74,7 @@ prochain import.
 1. Mettre la version dans `Cargo.toml` (`[workspace.package]`, que le
    module Python reprend) et dater sa section dans `CHANGELOG.md`.
 2. Commiter sur `main`, puis poser et envoyer le tag :
-   `git tag v0.1.0 && git push origin v0.1.0`.
+   `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. Le workflow `.github/workflows/release.yml` vérifie que le tag est la
    version des crates, construit l'image pour linux/amd64 et linux/arm64,
    chacune sur une machine de son architecture, la publie sur

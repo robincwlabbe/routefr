@@ -12,10 +12,14 @@
 //! that sums and comparisons follow that order exactly as long as the
 //! distance of a path stays below 2^32 m (4.29 million km).
 //!
-//! Every edge of the hierarchy is stored once, from its tail to its head,
-//! and indexed at its lower-ranked end: in the *up* list of its tail if the
-//! head ranks higher, in the *down* list of its head otherwise. A shortcut
-//! records the two edges it stands for, so paths unpack to original edges.
+//! Nodes are numbered again by *position*: the highest rank first. Every
+//! edge is stored once, at its lower-ranked end: in the *up* list of its
+//! tail if the head ranks higher, in the *down* list of its head otherwise.
+//! The lists hold the edges themselves, node after node, so a search reads
+//! the edges of a node in one go, and the nodes most searches go through,
+//! near the top, are next to each other in memory. A shortcut records the
+//! node it goes over; its two halves are in the lists of that node, so
+//! paths unpack to original edges.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -55,32 +59,109 @@ pub(crate) fn unpack(w: Weight) -> Cost {
     }
 }
 
-/// An edge of the hierarchy: an original edge or a shortcut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChEdge {
-    /// Tail of the edge.
-    pub from: NodeId,
-    /// Head of the edge.
-    pub to: NodeId,
+/// An edge being built: an original edge or a shortcut.
+#[derive(Debug, Clone, Copy)]
+struct BuiltEdge {
+    from: NodeId,
+    to: NodeId,
+    time_ms: Millis,
+    distance_m: Meters,
+    /// The node a shortcut goes over; [`NONE`] for an original edge.
+    middle: NodeId,
+}
+
+impl BuiltEdge {
+    fn weight(&self) -> Weight {
+        pack(self.time_ms, self.distance_m)
+    }
+}
+
+/// An edge of the hierarchy, as stored at its lower-ranked end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HalfEdge {
+    /// Position of the higher-ranked end.
+    pub node: u32,
     /// Travel time, in milliseconds.
     pub time_ms: Millis,
     /// Length, in meters.
     pub distance_m: Meters,
-    /// For a shortcut, the edges `from -> middle` and `middle -> to` it
-    /// stands for (both with lower ids); `u32::MAX` for an original edge.
-    pub first: u32,
-    /// See [`Self::first`].
-    pub second: u32,
+    /// For a shortcut, the position of the node it goes over: its halves
+    /// are in the lists of that node. `u32::MAX` for an original edge.
+    pub middle: u32,
 }
 
-impl ChEdge {
+impl HalfEdge {
     /// Whether the edge is a shortcut rather than an original edge.
     pub fn is_shortcut(&self) -> bool {
-        self.first != NONE
+        self.middle != NONE
     }
 
     pub(crate) fn weight(&self) -> Weight {
         pack(self.time_ms, self.distance_m)
+    }
+}
+
+/// The edges of every node in one direction, at their lower-ranked end:
+/// those of position `p` are `edges[first[p]..first[p + 1]]`, by increasing
+/// position of their other end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EdgeLists {
+    /// Where the edges of each position start; one more than positions.
+    pub first: Vec<u32>,
+    /// The edges.
+    pub edges: Vec<HalfEdge>,
+}
+
+impl EdgeLists {
+    /// Edges stored at position `p`.
+    pub(crate) fn of(&self, p: u32) -> &[HalfEdge] {
+        &self.edges[self.first[p as usize] as usize..self.first[p as usize + 1] as usize]
+    }
+
+    /// The edge between position `p`, its lower-ranked end, and `node`.
+    fn find(&self, p: u32, node: u32) -> Option<&HalfEdge> {
+        self.of(p).iter().find(|e| e.node == node)
+    }
+
+    /// The edges `built` that `place` puts in these lists, by position of
+    /// their lower-ranked end, then of the other; of parallel edges, only
+    /// the cheapest: the others are on no shortest path.
+    fn group(
+        n: usize,
+        built: &[BuiltEdge],
+        place: impl Fn(&BuiltEdge) -> Option<(u32, HalfEdge)>,
+    ) -> Self {
+        let mut first = vec![0u32; n + 1];
+        for (p, _) in built.iter().filter_map(&place) {
+            first[p as usize + 1] += 1;
+        }
+        for p in 0..n {
+            first[p + 1] += first[p];
+        }
+        let mut next = first.clone();
+        let mut edges = vec![HalfEdge::default(); first[n] as usize];
+        for (p, e) in built.iter().filter_map(&place) {
+            edges[next[p as usize] as usize] = e;
+            next[p as usize] += 1;
+        }
+        drop(next);
+        let mut kept = 0;
+        for p in 0..n {
+            let range = first[p] as usize..first[p + 1] as usize;
+            first[p] = kept as u32;
+            edges[range.clone()].sort_unstable_by_key(|e| (e.node, e.weight(), e.middle));
+            let start = kept;
+            for i in range {
+                if kept == start || edges[kept - 1].node != edges[i].node {
+                    edges[kept] = edges[i];
+                    kept += 1;
+                }
+            }
+        }
+        first[n] = kept as u32;
+        edges.truncate(kept);
+        edges.shrink_to_fit();
+        Self { first, edges }
     }
 }
 
@@ -104,18 +185,17 @@ impl fmt::Display for ChError {
 
 impl std::error::Error for ChError {}
 
-/// A contraction hierarchy over a graph of `rank.len()` nodes.
+/// A contraction hierarchy over a graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContractionHierarchy {
-    /// Contraction order: 0 is contracted first.
-    rank: Vec<u32>,
-    edges: Vec<ChEdge>,
-    /// Edges leaving each node toward higher ranks.
-    up_first: Vec<u32>,
-    up: Vec<u32>,
-    /// Edges entering each node from higher ranks.
-    down_first: Vec<u32>,
-    down: Vec<u32>,
+    /// Node at each position: the last contracted first.
+    node: Vec<NodeId>,
+    /// Position of each node.
+    position: Vec<u32>,
+    /// Edges leaving each position toward higher ranks (lower positions).
+    up: EdgeLists,
+    /// Edges entering each position from higher ranks.
+    down: EdgeLists,
 }
 
 impl ContractionHierarchy {
@@ -133,132 +213,207 @@ impl ContractionHierarchy {
         Builder::new(graph).run(threads)
     }
 
-    /// Assembles a hierarchy from the parts [`Self::rank`] and
-    /// [`Self::edges`] give, checking that they fit together.
-    pub fn from_parts(rank: Vec<u32>, edges: Vec<ChEdge>) -> Result<Self, ChError> {
+    /// Lays out the edges found by a contraction that ranked the nodes
+    /// `rank` (0 contracted first).
+    fn lay_out(rank: &[u32], built: Vec<BuiltEdge>) -> Result<Self, ChError> {
         let n = rank.len();
+        let position: Vec<u32> = rank.iter().map(|&r| n as u32 - 1 - r).collect();
+        let mut node = vec![0; n];
+        for (v, &p) in position.iter().enumerate() {
+            node[p as usize] = v as NodeId;
+        }
+        let at = |v: NodeId| position[v as usize];
+        let half = |e: &BuiltEdge, node: u32| HalfEdge {
+            node,
+            time_ms: e.time_ms,
+            distance_m: e.distance_m,
+            middle: if e.middle == NONE { NONE } else { at(e.middle) },
+        };
+        let lists = |upward: bool| {
+            EdgeLists::group(n, &built, |e| {
+                let (from, to) = (at(e.from), at(e.to));
+                match upward {
+                    true => (to < from).then(|| (from, half(e, to))),
+                    false => (from < to).then(|| (to, half(e, from))),
+                }
+            })
+        };
+        let (up, down) = (lists(true), lists(false));
+        drop(built);
+        Self::from_parts(node, up, down)
+    }
+
+    /// Assembles a hierarchy from the parts [`Self::parts`] gives, checking
+    /// that they fit together, on every available core.
+    pub fn from_parts(node: Vec<NodeId>, up: EdgeLists, down: EdgeLists) -> Result<Self, ChError> {
+        let n = node.len();
         let invalid = |reason| Err(ChError::Invalid(reason));
-        if n >= NONE as usize || edges.len() >= NONE as usize {
+        if n >= NONE as usize || up.edges.len().max(down.edges.len()) >= NONE as usize {
             return invalid("too many nodes or edges");
         }
-        let mut seen = vec![false; n];
-        for &r in &rank {
-            if r as usize >= n || std::mem::replace(&mut seen[r as usize], true) {
-                return invalid("ranks are not a permutation");
+        let mut position = vec![NONE; n];
+        for (p, &v) in node.iter().enumerate() {
+            match position.get_mut(v as usize) {
+                Some(at) if *at == NONE => *at = p as u32,
+                _ => return invalid("the nodes are not a permutation"),
             }
         }
-        for (i, e) in edges.iter().enumerate() {
-            if e.from as usize >= n || e.to as usize >= n || e.from == e.to {
-                return invalid("an edge has a bad endpoint");
-            }
-            if (e.first == NONE) != (e.second == NONE) {
-                return invalid("a shortcut needs two halves");
-            }
-            if e.is_shortcut() {
-                let (a, b) = (e.first as usize, e.second as usize);
-                if a >= i || b >= i {
-                    return invalid("a shortcut refers to a later edge");
-                }
-                let (a, b) = (edges[a], edges[b]);
-                let middle = a.to;
-                if a.from != e.from || b.from != middle || b.to != e.to {
-                    return invalid("a shortcut's halves do not join");
-                }
-                let lower = rank[middle as usize];
-                if lower >= rank[e.from as usize] || lower >= rank[e.to as usize] {
-                    return invalid("a shortcut skips a node of higher rank");
-                }
-                let sum = a
-                    .time_ms
-                    .checked_add(b.time_ms)
-                    .zip(a.distance_m.checked_add(b.distance_m));
-                if sum != Some((e.time_ms, e.distance_m)) {
-                    return invalid("a shortcut's cost is not the sum of its halves");
-                }
+        for lists in [&up, &down] {
+            if lists.first.len() != n + 1
+                || lists.first[0] != 0
+                || lists.first.windows(2).any(|w| w[0] > w[1])
+                || lists.first[n] as usize != lists.edges.len()
+            {
+                return invalid("edge offsets are inconsistent");
             }
         }
-        // Edge `i` goes up from its tail or down into its head; lists by
-        // counting, in edge order within each node.
-        let ups = |e: &ChEdge| rank[e.to as usize] > rank[e.from as usize];
-        let (up_first, up) = group(n, edges.iter().map(|e| ups(e).then_some(e.from)));
-        let (down_first, down) = group(n, edges.iter().map(|e| (!ups(e)).then_some(e.to)));
-        Ok(Self {
-            rank,
-            edges,
-            up_first,
+        let ch = Self {
+            node,
+            position,
             up,
-            down_first,
             down,
+        };
+        ch.check_edges()?;
+        Ok(ch)
+    }
+
+    /// Checks every edge: it goes to a higher rank, and a shortcut goes over
+    /// a node of lower rank than both its ends, where its two halves are and
+    /// add up to its cost.
+    fn check_edges(&self) -> Result<(), ChError> {
+        const BLOCK: usize = 1 << 14;
+        let n = self.num_nodes();
+        let next = AtomicUsize::new(0);
+        let check = || -> Result<(), ChError> {
+            loop {
+                let start = next.fetch_add(BLOCK, Ordering::Relaxed);
+                if start >= n {
+                    return Ok(());
+                }
+                for p in start..(start + BLOCK).min(n) {
+                    self.check_position(p as u32).map_err(ChError::Invalid)?;
+                }
+            }
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        std::thread::scope(|scope| {
+            let others: Vec<_> = (1..threads.min(n.div_ceil(BLOCK)))
+                .map(|_| scope.spawn(check))
+                .collect();
+            let own = check();
+            others
+                .into_iter()
+                .map(|h| h.join().expect("no check panics"))
+                .fold(own, |all, one| all.and(one))
         })
+    }
+
+    fn check_position(&self, p: u32) -> Result<(), &'static str> {
+        let n = self.num_nodes() as u32;
+        for (upward, lists) in [(true, &self.up), (false, &self.down)] {
+            let edges = lists.of(p);
+            if edges.windows(2).any(|w| w[0].node >= w[1].node) {
+                return Err("the edges of a node are not sorted");
+            }
+            for e in edges {
+                if e.node >= p {
+                    return Err("an edge does not go up in rank");
+                }
+                if !e.is_shortcut() {
+                    continue;
+                }
+                if e.middle <= p || e.middle >= n {
+                    return Err("a shortcut does not go over a node of lower rank");
+                }
+                let (from, to) = if upward { (p, e.node) } else { (e.node, p) };
+                let halves = self.halves(from, to, e.middle);
+                let Some((a, b)) = halves else {
+                    return Err("a shortcut's halves are missing");
+                };
+                let sum = a.time_ms.checked_add(b.time_ms);
+                if sum.zip(a.distance_m.checked_add(b.distance_m))
+                    != Some((e.time_ms, e.distance_m))
+                {
+                    return Err("a shortcut's cost is not the sum of its halves");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The edges `from -> middle` and `middle -> to` (positions).
+    fn halves(&self, from: u32, to: u32, middle: u32) -> Option<(&HalfEdge, &HalfEdge)> {
+        self.down.find(middle, from).zip(self.up.find(middle, to))
     }
 
     /// Number of nodes of the graph the hierarchy was built on.
     pub fn num_nodes(&self) -> usize {
-        self.rank.len()
+        self.node.len()
     }
 
-    /// Contraction order of every node (0 first).
-    pub fn rank(&self) -> &[u32] {
-        &self.rank
+    /// What [`Self::from_parts`] takes back: the node at each position (the
+    /// last contracted first), the edges toward higher ranks and those from
+    /// higher ranks.
+    pub fn parts(&self) -> (&[NodeId], &EdgeLists, &EdgeLists) {
+        (&self.node, &self.up, &self.down)
     }
 
-    /// Original edges kept, then shortcuts, in creation order.
-    pub fn edges(&self) -> &[ChEdge] {
-        &self.edges
+    /// Number of edges: original edges kept and shortcuts.
+    pub fn num_edges(&self) -> usize {
+        self.up.edges.len() + self.down.edges.len()
     }
 
     /// Number of shortcuts added by the contraction.
     pub fn num_shortcuts(&self) -> usize {
-        self.edges.iter().filter(|e| e.is_shortcut()).count()
+        let edges = self.up.edges.iter().chain(&self.down.edges);
+        edges.filter(|e| e.is_shortcut()).count()
     }
 
-    pub(crate) fn up_edges(&self, v: NodeId) -> &[u32] {
-        &self.up[self.up_first[v as usize] as usize..self.up_first[v as usize + 1] as usize]
+    /// Position of node `v`.
+    ///
+    /// # Panics
+    /// If `v` is not a node.
+    pub(crate) fn position(&self, v: NodeId) -> u32 {
+        assert!((v as usize) < self.num_nodes(), "{v} is not a node");
+        self.position[v as usize]
     }
 
-    pub(crate) fn down_edges(&self, v: NodeId) -> &[u32] {
-        &self.down[self.down_first[v as usize] as usize..self.down_first[v as usize + 1] as usize]
+    /// Node at position `p`.
+    pub(crate) fn node(&self, p: u32) -> NodeId {
+        self.node[p as usize]
     }
 
-    /// Appends to `out` the head of every original edge `edge` stands for,
-    /// in order.
-    fn unpack_into(&self, edge: u32, out: &mut Vec<NodeId>) {
-        let mut stack = vec![edge];
-        while let Some(e) = stack.pop() {
-            let e = self.edges[e as usize];
-            if e.is_shortcut() {
-                stack.push(e.second);
-                stack.push(e.first);
-            } else {
-                out.push(e.to);
+    /// Edges leaving position `p` toward higher ranks.
+    pub(crate) fn up_edges(&self, p: u32) -> &[HalfEdge] {
+        self.up.of(p)
+    }
+
+    /// Edges entering position `p` from higher ranks.
+    pub(crate) fn down_edges(&self, p: u32) -> &[HalfEdge] {
+        self.down.of(p)
+    }
+
+    /// Appends to `out` the head of every original edge that the edge
+    /// `from -> to` (positions) stands for, in order.
+    fn unpack_into(&self, from: u32, to: u32, out: &mut Vec<NodeId>) {
+        let edge = if to < from {
+            self.up.find(from, to)
+        } else {
+            self.down.find(to, from)
+        };
+        let middle = edge.expect("the edge is in the hierarchy").middle;
+        let mut stack = vec![(from, to, middle)];
+        while let Some((from, to, middle)) = stack.pop() {
+            if middle == NONE {
+                out.push(self.node(to));
+                continue;
             }
+            let halves = self.halves(from, to, middle);
+            let (a, b) = halves.expect("halves were checked");
+            stack.push((middle, to, b.middle));
+            stack.push((from, middle, a.middle));
         }
     }
-}
-
-/// Items grouped by the node `node_of` gives them (`None` for none), as
-/// offsets per node (`n + 1`) and item indices, in item order within a
-/// node. `node_of` is called twice.
-fn group<I>(n: usize, node_of: I) -> (Vec<u32>, Vec<u32>)
-where
-    I: Iterator<Item = Option<NodeId>> + Clone,
-{
-    let mut first = vec![0u32; n + 1];
-    for v in node_of.clone().flatten() {
-        first[v as usize + 1] += 1;
-    }
-    for v in 0..n {
-        first[v + 1] += first[v];
-    }
-    let mut next = first.clone();
-    let mut items = vec![0; first[n] as usize];
-    for (i, v) in node_of.enumerate() {
-        if let Some(v) = v {
-            items[next[v as usize] as usize] = i as u32;
-            next[v as usize] += 1;
-        }
-    }
-    (first, items)
 }
 
 /// An edge of the graph being contracted, seen from one of its ends.
@@ -285,7 +440,7 @@ struct Shortcut {
 struct Builder {
     out: Vec<Vec<Arc>>,
     inc: Vec<Vec<Arc>>,
-    edges: Vec<ChEdge>,
+    edges: Vec<BuiltEdge>,
     contracted: Vec<bool>,
     deleted_neighbors: Vec<u32>,
     level: Vec<u32>,
@@ -314,14 +469,17 @@ impl Builder {
             leaving.sort_unstable_by_key(|&(v, w, _, _)| (v, w));
             leaving.dedup_by_key(|&mut (v, _, _, _)| v);
             out_degree[u as usize] = leaving.len() as u32;
-            edges.extend(leaving.iter().map(|&(v, _, time_ms, distance_m)| ChEdge {
-                from: u,
-                to: v,
-                time_ms,
-                distance_m,
-                first: NONE,
-                second: NONE,
-            }));
+            edges.extend(
+                leaving
+                    .iter()
+                    .map(|&(v, _, time_ms, distance_m)| BuiltEdge {
+                        from: u,
+                        to: v,
+                        time_ms,
+                        distance_m,
+                        middle: NONE,
+                    }),
+            );
         }
         let mut in_degree = vec![0u32; n];
         for e in &edges {
@@ -408,7 +566,9 @@ impl Builder {
             }
             remaining.retain(|&v| !self.contracted[v as usize]);
         }
-        ContractionHierarchy::from_parts(rank, self.edges)
+        let edges = std::mem::take(&mut self.edges);
+        drop((self, searches, priority));
+        ContractionHierarchy::lay_out(&rank, edges)
     }
 
     /// Estimated work of the witness searches around `nodes`: the square of
@@ -500,13 +660,12 @@ impl Builder {
             if edge == NONE {
                 return Err(ChError::Overflow);
             }
-            self.edges.push(ChEdge {
+            self.edges.push(BuiltEdge {
                 from: s.from,
                 to: s.to,
                 time_ms,
                 distance_m,
-                first: s.first,
-                second: s.second,
+                middle: v,
             });
             let new_out = Arc {
                 node: s.to,
@@ -717,11 +876,11 @@ impl WitnessSearch {
 
 /// One direction of a query.
 struct Side {
-    /// Cost of each node reached, and the edge through which it was
-    /// reached (`NONE` at a start). Sized to what the search touches
+    /// Cost of each position reached, and the position it was reached from
+    /// (`NONE` at a start). Sized to what the search touches
     /// ([`IdMap`]), not to the graph.
     reached: IdMap<(Weight, u32)>,
-    heap: BinaryHeap<Reverse<(Weight, NodeId)>>,
+    heap: BinaryHeap<Reverse<(Weight, u32)>>,
 }
 
 impl Side {
@@ -732,21 +891,31 @@ impl Side {
         }
     }
 
-    fn reset(&mut self, n: usize, starts: &[(NodeId, Cost)]) {
+    fn reset(&mut self, ch: &ContractionHierarchy, starts: &[(NodeId, Cost)]) {
         self.reached.clear();
         self.heap.clear();
         for &(v, c) in starts {
-            assert!((v as usize) < n, "{v} is not a node");
-            self.relax(v, pack_cost(c), NONE);
+            self.relax(ch.position(v), pack_cost(c), NONE);
         }
     }
 
-    fn dist(&self, v: NodeId) -> Weight {
+    fn dist(&self, v: u32) -> Weight {
         self.reached.get(v).map_or(INFINITY, |(d, _)| d)
     }
 
-    fn pred(&self, v: NodeId) -> u32 {
-        self.reached.get(v).map_or(NONE, |(_, e)| e)
+    /// Whether one of `edges` gives less than `d` from the cost of its
+    /// other end.
+    fn improves(&self, edges: &[HalfEdge], d: Weight) -> bool {
+        let below = |e: &HalfEdge, (dv, _): (Weight, u32)| dv + e.weight() < d;
+        edges
+            .iter()
+            .any(|e| self.reached.get(e.node).is_some_and(|r| below(e, r)))
+    }
+
+    /// The position `v` was reached from; `None` at a start.
+    fn pred(&self, v: u32) -> Option<u32> {
+        let (_, from) = self.reached.get(v)?;
+        (from != NONE).then_some(from)
     }
 
     /// Smallest key still queued, skipping stale entries.
@@ -761,10 +930,10 @@ impl Side {
         INFINITY
     }
 
-    fn relax(&mut self, to: NodeId, d: Weight, edge: u32) {
+    fn relax(&mut self, to: u32, d: Weight, from: u32) {
         let slot = self.reached.get_or_insert(to, (INFINITY, NONE));
         if d < slot.0 {
-            *slot = (d, edge);
+            *slot = (d, from);
             self.heap.push(Reverse((d, to)));
         }
     }
@@ -803,22 +972,18 @@ impl<'a> ChQuery<'a> {
         let (cost, meeting) = self.search(sources, targets)?;
         let ch = self.ch;
         // Up to the meeting node, from the start of the forward search.
-        let mut up_edges = Vec::new();
-        let mut v = meeting;
-        while self.forward.pred(v) != NONE {
-            let e = self.forward.pred(v);
-            up_edges.push(e);
-            v = ch.edges[e as usize].from;
+        let mut climb = vec![meeting];
+        while let Some(p) = self.forward.pred(climb[climb.len() - 1]) {
+            climb.push(p);
         }
-        let mut nodes = vec![v];
-        for &e in up_edges.iter().rev() {
-            ch.unpack_into(e, &mut nodes);
+        let mut nodes = vec![ch.node(climb[climb.len() - 1])];
+        for w in climb.windows(2).rev() {
+            ch.unpack_into(w[1], w[0], &mut nodes);
         }
         let mut v = meeting;
-        while self.backward.pred(v) != NONE {
-            let e = self.backward.pred(v);
-            ch.unpack_into(e, &mut nodes);
-            v = ch.edges[e as usize].to;
+        while let Some(p) = self.backward.pred(v) {
+            ch.unpack_into(v, p, &mut nodes);
+            v = p;
         }
         Some(Path { cost, nodes })
     }
@@ -832,10 +997,9 @@ impl<'a> ChQuery<'a> {
         &mut self,
         sources: &[(NodeId, Cost)],
         targets: &[(NodeId, Cost)],
-    ) -> Option<(Cost, NodeId)> {
-        let n = self.ch.num_nodes();
-        self.forward.reset(n, sources);
-        self.backward.reset(n, targets);
+    ) -> Option<(Cost, u32)> {
+        self.forward.reset(self.ch, sources);
+        self.backward.reset(self.ch, targets);
         let mut best = INFINITY;
         let mut meeting = NONE;
         loop {
@@ -850,21 +1014,21 @@ impl<'a> ChQuery<'a> {
                 (&mut self.backward, &self.forward)
             };
             let Reverse((d, v)) = side.heap.pop().expect("a key below infinity is queued");
+            let (up, down) = (self.ch.up_edges(v), self.ch.down_edges(v));
+            let (relaxed, stalling) = if forward { (up, down) } else { (down, up) };
+            // Stall on demand, as in [`crate::matrix`]: an edge from a
+            // higher node already reached gives `v` a strictly lower cost,
+            // so no cheapest path goes through it at this one.
+            if side.improves(stalling, d) {
+                continue;
+            }
             let through = other.dist(v);
             if through != INFINITY && d + through < best {
                 best = d + through;
                 meeting = v;
             }
-            if forward {
-                for &e in self.ch.up_edges(v) {
-                    let edge = self.ch.edges[e as usize];
-                    side.relax(edge.to, d + edge.weight(), e);
-                }
-            } else {
-                for &e in self.ch.down_edges(v) {
-                    let edge = self.ch.edges[e as usize];
-                    side.relax(edge.from, d + edge.weight(), e);
-                }
+            for e in relaxed {
+                side.relax(e.node, d + e.weight(), v);
             }
         }
         (meeting != NONE).then(|| (unpack(best), meeting))
@@ -1090,46 +1254,72 @@ mod tests {
         let mut rng = Rng(7);
         let g = random_graph(&mut rng);
         let ch = ContractionHierarchy::build(&g).unwrap();
-        let again =
-            ContractionHierarchy::from_parts(ch.rank().to_vec(), ch.edges().to_vec()).unwrap();
-        assert_eq!(again, ch);
+        let (node, up, down) = ch.parts();
+        let again = ContractionHierarchy::from_parts(node.to_vec(), up.clone(), down.clone());
+        assert_eq!(again.as_ref(), Ok(&ch));
         // Contraction is deterministic, whatever the number of threads.
         assert_eq!(ContractionHierarchy::build(&g).unwrap(), ch);
 
-        let edge = |from, to, first, second| ChEdge {
-            from,
-            to,
-            time_ms: 1,
-            distance_m: 1,
-            first,
-            second,
+        let edge = |node, time_ms, middle| HalfEdge {
+            node,
+            time_ms,
+            distance_m: time_ms,
+            middle,
         };
-        let bad = |rank: Vec<u32>, edges: Vec<ChEdge>| {
-            ContractionHierarchy::from_parts(rank, edges).is_err()
+        let lists = |at: [Vec<HalfEdge>; 3]| {
+            let mut first = vec![0];
+            for l in &at {
+                first.push(first[first.len() - 1] + l.len() as u32);
+            }
+            EdgeLists {
+                first,
+                edges: at.concat(),
+            }
         };
-        assert!(bad(vec![0, 0], vec![]));
-        assert!(bad(vec![0, 1], vec![edge(0, 0, NONE, NONE)]));
-        assert!(bad(vec![0, 1], vec![edge(0, 2, NONE, NONE)]));
-        // 1 -> 0 -> 2 as a shortcut 1 -> 2: costs 2, ranks must put 0 lowest.
-        let halves = vec![edge(1, 0, NONE, NONE), edge(0, 2, NONE, NONE)];
-        let shortcut = ChEdge {
-            time_ms: 2,
-            distance_m: 2,
-            ..edge(1, 2, 0, 1)
+        let parts = |node: Vec<NodeId>, up, down| {
+            ContractionHierarchy::from_parts(node, lists(up), lists(down))
         };
-        let mut ok = halves.clone();
-        ok.push(shortcut);
-        assert!(ContractionHierarchy::from_parts(vec![0, 1, 2], ok.clone()).is_ok());
-        assert!(bad(vec![1, 0, 2], ok));
-        let mut wrong_cost = halves.clone();
-        wrong_cost.push(edge(1, 2, 0, 1));
-        assert!(bad(vec![0, 1, 2], wrong_cost));
-        let mut wrong_join = halves;
-        wrong_join.push(ChEdge {
-            time_ms: 2,
-            distance_m: 2,
-            ..edge(2, 1, 0, 1)
-        });
-        assert!(bad(vec![0, 1, 2], wrong_join));
+        // Position 2 lies between 1 and 0: 1 -> 2 -> 0 costs 2, and a
+        // shortcut 1 -> 0 goes over it.
+        let none = || [vec![], vec![], vec![]];
+        let up = |shortcut| [vec![], vec![shortcut], vec![edge(0, 1, NONE)]];
+        let down = || [vec![], vec![], vec![edge(1, 1, NONE)]];
+        assert!(parts(vec![4, 5, 6], none(), none()).is_err());
+        assert!(parts(vec![0, 0, 1], none(), none()).is_err());
+        let ok = parts(vec![2, 0, 1], up(edge(0, 2, 2)), down()).unwrap();
+        assert_eq!((ok.num_edges(), ok.num_shortcuts()), (3, 1));
+        let path = ChQuery::new(&ok).shortest_path(&[(0, Cost::ZERO)], &[(2, Cost::ZERO)]);
+        assert_eq!(path.unwrap().nodes, [0, 1, 2]);
+        let refused = |up, down| parts(vec![2, 0, 1], up, down).unwrap_err();
+        for (up, down, reason) in [
+            (up(edge(1, 2, 2)), down(), "an edge does not go up in rank"),
+            (
+                up(edge(0, 2, 0)),
+                down(),
+                "a shortcut does not go over a node of lower rank",
+            ),
+            (
+                up(edge(0, 2, 3)),
+                down(),
+                "a shortcut does not go over a node of lower rank",
+            ),
+            (up(edge(0, 2, 2)), none(), "a shortcut's halves are missing"),
+            (
+                up(edge(0, 3, 2)),
+                down(),
+                "a shortcut's cost is not the sum of its halves",
+            ),
+            (
+                [vec![], vec![], vec![edge(1, 1, NONE), edge(0, 1, NONE)]],
+                none(),
+                "the edges of a node are not sorted",
+            ),
+        ] {
+            assert_eq!(refused(up, down), ChError::Invalid(reason));
+        }
+        let mut short = lists(none());
+        short.first.pop();
+        let refused = ContractionHierarchy::from_parts(vec![0, 1, 2], short, lists(none()));
+        assert!(refused.is_err());
     }
 }

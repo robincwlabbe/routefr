@@ -254,6 +254,27 @@ impl Graph {
         (self.first_out.partition_point(|&f| f as usize <= i) - 1) as NodeId
     }
 
+    /// [`Self::edge_tail`], faster when it is close after `near`, a node
+    /// (the tail of the edge before, for edges taken in increasing order).
+    ///
+    /// # Panics
+    /// If `i` is not an edge index.
+    pub fn edge_tail_near(&self, i: usize, near: NodeId) -> NodeId {
+        assert!(i < self.head.len(), "{i} is not an edge index");
+        let mut from = near as usize;
+        if self.first_out[from] as usize > i {
+            from = 0;
+        }
+        let mut step = 1;
+        while from + step < self.first_out.len() && self.first_out[from + step] as usize <= i {
+            from += step;
+            step *= 2;
+        }
+        let end = (from + step).min(self.first_out.len());
+        let after = &self.first_out[from + 1..end];
+        (from + after.partition_point(|&f| f as usize <= i)) as NodeId
+    }
+
     /// CSR offsets: the edges of `v` are `first_out[v]..first_out[v + 1]`.
     pub fn first_out(&self) -> &[u32] {
         &self.first_out
@@ -373,5 +394,28 @@ mod tests {
                 num_nodes: 2
             }
         );
+    }
+
+    #[test]
+    fn tails_found_from_any_node_are_the_same() {
+        let mut rng = crate::testutil::Rng(0xA076_1D64_78BD_642F);
+        for _ in 0..200 {
+            // Many nodes have no edge, first and last ones included.
+            let n = 1 + rng.below(40) as u32;
+            let edges: Vec<InputEdge> = (0..rng.below(60))
+                .map(|_| {
+                    let from = rng.below(u64::from(n)) as NodeId;
+                    edge(from, rng.below(u64::from(n)) as NodeId, 1)
+                })
+                .collect();
+            let g = Graph::from_edges(n as usize, &edges).unwrap();
+            for i in 0..g.num_edges() {
+                let tail = g.edge_tail(i);
+                assert!(g.out_edge_range(tail).contains(&i));
+                for near in 0..n {
+                    assert_eq!(g.edge_tail_near(i, near), tail, "edge {i} from {near}");
+                }
+            }
+        }
     }
 }

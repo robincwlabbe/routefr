@@ -4,26 +4,33 @@ Ce rapport rassemble les mesures de routefr et sa comparaison avec OSRM,
 le moteur de routage libre de référence, sur les mêmes extraits
 d'OpenStreetMap. Chaque mesure se refait avec les scripts du dépôt ; le
 détail, étape par étape, est dans le journal de [`SUIVI.md`](SUIVI.md).
+Les chiffres de routefr sont ceux de la version 0.2.0 ; ceux de la 0.1.0
+et les écarts entre les deux sont dans le
+[`CHANGELOG`](../CHANGELOG.md).
 
 **En bref, sur la France entière :**
 
 | | routefr | OSRM 26.11.0 (CH) |
 |---|---|---|
-| préparation | 6 à 7 min, 13 Go au plus | 28 à 31 min (extraction et contraction), 10,1 Go au plus, sur un extrait filtré |
-| données préparées | 5,1 Go | 8,4 Go |
-| prêt à répondre | 9,7 s | 2,5 s (fichiers projetés en mémoire) |
-| mémoire en service | 6,5 Go au repos, 7 à 10 Go sous charge | 5,0 Go |
-| trajet avec géométrie, médiane / p99 | 3,07 / 5,12 ms | 5,16 / 9,57 ms |
-| trajet sans géométrie, médiane / p99 | 1,82 / 3,04 ms | 2,35 / 3,86 ms |
-| matrice 1 000 × 1 000 par HTTP (JSON) | 125 ms (76 ms en binaire) | 2,16 s |
-| matrice 5 000 × 5 000 par HTTP (JSON) | 1,94 s (0,60 s en binaire) | 21,9 s |
+| préparation | 5 min 10 s à 5 min 30 s, 13,6 Go au plus | 28 à 31 min (extraction et contraction), 10,1 Go au plus, sur un extrait filtré |
+| données préparées | 3,7 Go | 8,4 Go |
+| prêt à répondre | 2,8 s | 2,5 s (fichiers projetés en mémoire) |
+| mémoire en service | 3,9 Go au repos, 4 à 6,8 Go sous charge | 5,0 Go |
+| trajet avec géométrie, médiane / p99 | 0,85 / 1,45 ms | 5,16 / 9,57 ms |
+| trajet sans géométrie, médiane / p99 | 0,29 / 0,39 ms | 2,35 / 3,86 ms |
+| matrice 1 000 × 1 000 par HTTP (JSON) | 69 ms (50 ms en binaire) | 2,16 s |
+| matrice 5 000 × 5 000 par HTTP (JSON) | 0,99 s (0,54 s en binaire) | 21,9 s |
 | écart de temps sur 1 000 trajets : médiane, p95, max | 0,02 %, 0,07 %, 0,39 % | (référence) |
 | trajets au même itinéraire (≥ 99,9 % partagé) | 890 sur 1 000 | |
 
-routefr calcule les matrices 9 à 17 fois plus vite qu'OSRM en JSON, plus
-encore en binaire, et trouve presque partout les mêmes temps. OSRM
-démarre plus vite et tient avec moins de mémoire, parce qu'il lit ses
-fichiers à la demande au lieu de les charger.
+routefr calcule les matrices 22 à 31 fois plus vite qu'OSRM en JSON, plus
+encore en binaire, répond aux trajets 6 à 8 fois plus vite (médianes), et
+trouve presque partout les mêmes temps. Les deux démarrent en 3 s
+environ ; routefr tient au repos avec moins de mémoire.
+
+Les mesures d'OSRM, et les écarts de valeurs avec lui, datent de la
+0.1.0 : la 0.2.0 rend les mêmes réponses à l'octet près sur les mêmes
+points, et les matrices ont été comparées de nouveau à celles d'OSRM.
 
 ## Conditions
 
@@ -100,6 +107,10 @@ scripts/bench_server.sh data/graphs/france-roads.graph data/compare/points-franc
   gardées, la latence mesurée côté client, le temps de calcul lu dans
   l'en-tête `Server-Timing`, et l'empreinte mémoire du serveur
   (`vmmap`).
+- Depuis la 0.2.0, les nœuds sont numérotés autrement : pour une même
+  graine, `points` et `pairs` tirent d'autres points qu'en 0.1.0. Les
+  chiffres ci-dessous reprennent les points tirés en 0.1.0, pour rester
+  comparables à ceux d'OSRM.
 - Un import se mesure avec `/usr/bin/time -l target/release/routefr-osm
   import <extrait> <graphe>` (pic d'empreinte : `peak memory footprint`).
 
@@ -113,16 +124,18 @@ ci-dessous sont des empreintes, sauf mention contraire.
 | | Monaco | Alpes-Maritimes | Île-de-France | France |
 |---|---|---|---|---|
 | nœuds, arêtes du graphe | 801, 1 475 | | 438 285, 947 784 | 8,0 M, 18,0 M |
-| temps | 0,1 s | 1,8 s | 18 s | 6 min 8 s à 6 min 46 s |
-| pic de mémoire | | 0,2 Go | 0,9 Go | 13 Go (empreinte), 7 à 9 Go résidents |
-| fichier | 0,4 Mo | 45 Mo | 234 Mo | 5,06 Go |
+| temps | 0,1 s | 1,6 s | 15 s | 5 min 10 s à 5 min 30 s |
+| pic de mémoire | | 0,2 Go | 0,8 Go | 9,4 à 13,6 Go (empreinte), 6,3 à 6,8 Go résidents |
+| fichier | 0,3 Mo | 32 Mo | 179 Mo | 3,69 Go |
 | OSRM `aligned` : préparation, données | | | 2 min 42 s, 721 Mo | 28 à 31 min, 8,4 Go |
 
 - Sur la France, l'import se partage en lecture du PBF (13 à 16 s quand
-  il est en cache disque, 41 s sinon), construction (environ 40 s) et
-  contraction parallèle sur 8 cœurs (5 à 6 min). L'empreinte de pointe
-  varie d'un passage à l'autre avec l'état de la machine (9,7 à 15,4 Go
-  mesurés) ; la mémoire résidente culmine entre 7,1 et 8,7 Go.
+  il est en cache disque, 41 s sinon), puis construction et contraction
+  parallèle sur 8 cœurs (4 min 55 s à 5 min 15 s). L'empreinte culmine
+  vers la 45e seconde, au début de la contraction, et varie d'un passage à
+  l'autre avec l'état de la machine (9,4 à 13,6 Go mesurés) ; elle repasse
+  sous 9 Go après une minute environ. L'import donne le même fichier, à l'octet près, à
+  chaque passage.
 - OSRM ne passe pas sur la France complète dans Docker : son extraction
   garde tout le fichier et dépasse les 12,5 Go de la machine virtuelle.
   Il tourne natif, sur l'extrait filtré : extraction 15 à 16,5 min
@@ -134,14 +147,20 @@ ci-dessous sont des empreintes, sauf mention contraire.
 
 | | Alpes-Maritimes | Île-de-France | France |
 |---|---|---|---|
-| prêt à répondre | 0,04 s | 0,3 s | 9,7 à 10 s |
-| empreinte au repos | 62 Mo | 0,3 Go | 6,5 Go |
-| après des trajets sur les 8 routeurs | | | 6,5 Go |
-| après des isochrones de 60 min, 8 clients | | | 7,1 à 7,3 Go |
-| pire cas mesuré : 8 isochrones de 120 min à la fois | | | 9,9 Go |
+| prêt à répondre | 0,02 s | 0,13 s | 2,6 à 2,9 s |
+| empreinte au repos | 38 Mo | 0,2 Go | 3,9 Go |
+| après des trajets sur les 8 routeurs | | | 3,9 Go |
+| après des isochrones de 60 min, 8 clients | | | 4,1 Go |
+| pire cas mesuré : 8 isochrones de 120 min à la fois | | | 6,8 Go |
 | OSRM : prêt, empreinte | | | 2,5 à 3 s, 5,0 Go (4,6 Go résidents) |
 
 L'index d'adresses de la France ajoute 0,4 s au démarrage et 0,86 Go.
+
+Quand la mémoire ne manque pas, macOS garde en réserve les grands blocs
+que le serveur a libérés, et l'empreinte les compte : en Île-de-France,
+après des matrices 5 000 × 5 000, elle monte à 1,6 Go alors que le serveur
+n'utilise que 0,2 Go. Sur la France, qui laisse moins de mémoire libre,
+les mêmes matrices n'ont pas fait monter l'empreinte (3,9 Go).
 
 ## Trajets
 
@@ -150,8 +169,8 @@ connexion gardée, un serveur à la fois ; médiane / 99e centile)
 
 | | routefr | OSRM |
 |---|---|---|
-| avec géométrie (GeoJSON) | 3,07 / 5,12 ms | 5,16 / 9,57 ms |
-| temps et distance seuls | 1,82 / 3,04 ms | 2,35 / 3,86 ms |
+| avec géométrie (GeoJSON) | 0,85 / 1,45 ms | 5,16 / 9,57 ms |
+| temps et distance seuls | 0,29 / 0,39 ms | 2,35 / 3,86 ms |
 
 **Sous charge, France** (`bench_server.sh`, 1 000 points au hasard sur
 les routes, trajets de 539 km en médiane ; latence côté client en ms,
@@ -159,18 +178,19 @@ médiane / 99e centile)
 
 | | latence | débit |
 |---|---|---|
-| trajet (GeoJSON, 182 ko), 1 client | 2,90 / 4,84 | 352/s |
-| trajet, 8 clients | 3,29 / 6,10 | 2 394/s |
-| trajet, 32 clients | 13,0 / 16,9 | 2 455/s |
-| trajet sans géométrie, 8 clients | 2,15 / 3,82 | 3 691/s |
-| rattachement d'un point, 8 clients | 0,14 / 0,25 | 55 341/s |
-| isochrone 15 min, 1 client | 9,2 / 44,2 | 87/s |
-| isochrone 15 min, 8 clients | 41 / 72 | 180/s |
-| isochrone 60 min, 8 clients (4 à la fois, par défaut) | 754 (médiane) | 8/s |
+| trajet (GeoJSON, 178 ko), 1 client | 0,79 / 1,39 | 1 249/s |
+| trajet, 8 clients | 1,17 / 2,14 | 6 607/s |
+| trajet, 32 clients | 4,61 / 6,40 | 6 822/s |
+| trajet sans géométrie, 8 clients | 0,30 / 0,60 | 24 851/s |
+| rattachement d'un point, 8 clients | 0,14 / 0,33 | 54 086/s |
+| isochrone 15 min, 1 client | 1,9 / 5,3 | 488/s |
+| isochrone 15 min, 8 clients | 4,2 / 8,1 | 1 766/s |
+| isochrone 60 min, 1 client | 31 / 81 | 30/s |
+| isochrone 60 min, 8 clients (4 à la fois, par défaut) | 81 / 168 | 85/s |
+| isochrone 120 min, 8 clients (8 à la fois) | 415 / 953 | 18/s |
 
-En Île-de-France (P5, avant l'état de recherche clairsemé de D22), un
-trajet avec géométrie prend 0,46 ms et le serveur en sert 13 000 par
-seconde à 32 clients.
+En Île-de-France, un trajet avec géométrie prend 0,26 ms en médiane, et
+0,17 ms sans (un client Python).
 
 ## Matrices
 
@@ -180,23 +200,24 @@ réponse ; meilleur de 3)
 
 | France | 100 × 100 | 1 000 × 1 000 | 5 000 × 5 000 |
 |---|---|---|---|
-| routefr, 1 thread, JSON | 37 ms | 379 ms | 3,67 s |
-| routefr, 1 thread, binaire | 37 ms | 334 ms | 2,60 s |
-| routefr, 8 threads, JSON | 16 ms | 125 ms | 1,94 s |
-| routefr, 8 threads, binaire | 15 ms | 76 ms | 0,60 s |
+| routefr, 1 thread, JSON | 17 ms | 238 ms | 2,40 s |
+| routefr, 1 thread, binaire | 17 ms | 229 ms | 1,97 s |
+| routefr, 8 threads, JSON | 5 ms | 69 ms | 0,99 s |
+| routefr, 8 threads, binaire | 5 ms | 50 ms | 0,54 s |
 | OSRM `table`, JSON | 153 ms | 2,16 s | 21,9 s |
 
-| Île-de-France (P2) | 100 × 100 | 1 000 × 1 000 | 5 000 × 5 000 |
+| Île-de-France | 100 × 100 | 1 000 × 1 000 | 5 000 × 5 000 |
 |---|---|---|---|
-| routefr, 1 thread, JSON | 16 ms | 150 ms | 2,20 s |
-| routefr, 8 threads, binaire | 7 ms | 32 ms | 0,27 s |
+| routefr, 1 thread, JSON | 8 ms | 131 ms | 1,60 s |
+| routefr, 8 threads, JSON | 3 ms | 49 ms | 0,72 s |
+| routefr, 8 threads, binaire | 3 ms | 31 ms | 0,35 s |
 | OSRM `table`, JSON | 64 ms | 1,09 s | 18,1 s |
 
 - Le JSON coûte cher sur les grandes matrices (5 000 × 5 000 : 398 Mo de
   réponse) ; le format binaire (D6) donne deux tableaux de `u32`.
 - **Depuis Python**, le module calcule la matrice dans le processus, sans
-  HTTP : en Île-de-France, 100² en 3,3 ms, 1 000² en 32,6 ms, 5 000² en
-  344 ms, rendus en tableaux numpy sans copie.
+  HTTP : en Île-de-France, 100² en 2,2 ms, 1 000² en 25,5 ms, 5 000² en
+  287 ms (meilleurs temps), rendus en tableaux numpy sans copie.
 
 **Valeurs contre OSRM `aligned`** (France, 1 000 × 1 000 sans la
 diagonale)
@@ -257,10 +278,21 @@ Les écarts qui restent ont des causes connues, décrites dans
 
 ## Isochrones
 
-Île-de-France, 100 points au hasard, grille de 100 m (médiane / 90e
-centile) : 15 min en 24 / 44 ms, 30 min en 168 / 246 ms, 60 min en
-635 / 799 ms, dont les trois quarts pour la grille (P4 ; 0,8 s à 60 min
-depuis D22).
+Île-de-France, 100 points au hasard, grille de 100 m, un seul thread
+(`routefr-osm isochrone --points`, médiane / 90e centile) :
+
+| | 15 min | 30 min | 60 min |
+|---|---|---|---|
+| recherche | 1,5 / 2,8 ms | 10 / 15 ms | 39 / 47 ms |
+| grille | 3,6 / 6,7 ms | 24 / 35 ms | 94 / 115 ms |
+| contours | 0,1 / 0,1 ms | 0,4 / 0,6 ms | 2,2 / 3,0 ms |
+| total | 5,1 / 9,6 ms | 35 / 50 ms | 135 / 164 ms |
+
+Le serveur remplit la grille sur plusieurs threads (`--matrix-threads`) :
+deux limites, 15 et 60 min, y prennent 55 ms en Île-de-France et 39 ms sur
+la France, réponse comprise (médianes de 12 points). Les temps lus dans la
+zone atteinte sont ceux des trajets vers les mêmes points (29 700
+comparaisons, aucune différence).
 En France, sous charge, voir le tableau des trajets plus haut. OSRM n'a
 pas d'isochrones ; elles sont vérifiées contre le Dijkstra de référence
 de routefr.

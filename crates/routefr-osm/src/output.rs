@@ -3,7 +3,6 @@
 //! longitude first, as GeoJSON does, with 7 decimals: the precision of the
 //! graph's coordinates.
 
-use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use routefr_core::CostMatrix;
@@ -12,20 +11,88 @@ use crate::coord::Coord;
 use crate::isochrone::Isochrone;
 use crate::snap::Snapped;
 
+/// The digits of 0 to 99, two by two.
+const PAIRS: [[u8; 2]; 100] = {
+    let mut pairs = [[0; 2]; 100];
+    let mut i = 0;
+    while i < 100 {
+        pairs[i] = [b'0' + (i / 10) as u8, b'0' + (i % 10) as u8];
+        i += 1;
+    }
+    pairs
+};
+
+/// Appends `v` in decimal: what `{v}` writes, without the formatting
+/// machinery, which took most of the time of large answers.
+fn push_u32(out: &mut Vec<u8>, mut v: u32) {
+    let mut digits = [0; 10];
+    let mut at = digits.len();
+    while v >= 100 {
+        at -= 2;
+        digits[at..at + 2].copy_from_slice(&PAIRS[(v % 100) as usize]);
+        v /= 100;
+    }
+    let [tens, ones] = PAIRS[v as usize];
+    at -= 1;
+    digits[at] = ones;
+    if v >= 10 {
+        at -= 1;
+        digits[at] = tens;
+    }
+    out.extend_from_slice(&digits[at..]);
+}
+
+/// Appends a number of 1e-7 degrees in degrees, with 7 decimals.
+fn push_degrees(out: &mut Vec<u8>, e7: i32) {
+    const ONE: u32 = 10_000_000;
+    if e7 < 0 {
+        out.push(b'-');
+    }
+    let v = e7.unsigned_abs();
+    push_u32(out, v / ONE);
+    // A leading 1 keeps the zeros after the point; the point replaces it.
+    let at = out.len();
+    push_u32(out, ONE + v % ONE);
+    out[at] = b'.';
+}
+
+/// Appends `[lon,lat]`.
+fn push_position(out: &mut Vec<u8>, c: &Coord) {
+    out.push(b'[');
+    push_degrees(out, c.lon_e7);
+    out.push(b',');
+    push_degrees(out, c.lat_e7);
+    out.push(b']');
+}
+
+/// Appends positions separated by commas.
+fn push_positions<'a>(out: &mut Vec<u8>, points: impl Iterator<Item = &'a Coord>) {
+    for (i, p) in points.enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        push_position(out, p);
+    }
+}
+
+fn text(ascii: Vec<u8>) -> String {
+    String::from_utf8(ascii).expect("only ASCII is written")
+}
+
 /// `[lon,lat]`.
 pub fn position(c: &Coord) -> String {
-    format!("[{:.7},{:.7}]", c.lon(), c.lat())
+    let mut out = Vec::with_capacity(28);
+    push_position(&mut out, c);
+    text(out)
 }
 
 /// A GeoJSON `LineString` geometry.
 pub fn line_string(points: &[Coord]) -> String {
-    let mut s = String::from(r#"{"type":"LineString","coordinates":["#);
-    for (i, p) in points.iter().enumerate() {
-        let sep = if i == 0 { "" } else { "," };
-        write!(s, "{sep}[{:.7},{:.7}]", p.lon(), p.lat()).expect("writing to a String");
-    }
-    s.push_str("]}");
-    s
+    let mut out = Vec::with_capacity(48 + 26 * points.len());
+    out.extend_from_slice(br#"{"type":"LineString","coordinates":["#);
+    push_positions(&mut out, points.iter());
+    out.extend_from_slice(b"]}");
+    text(out)
 }
 
 /// A point given and where it was snapped:
@@ -58,21 +125,31 @@ pub fn write_matrix_json(
         write!(w, "]")?;
         Ok(())
     };
+    // Rows go through a buffer, written out as it fills.
     let rows = |w: &mut dyn Write, values: &mut dyn Iterator<Item = u32>| -> io::Result<()> {
-        write!(w, "[")?;
+        const FULL: usize = 1 << 16;
+        let mut out = Vec::with_capacity(FULL + 16 * m.cols());
+        out.push(b'[');
         for i in 0..m.rows() {
-            write!(w, "{}[", if i == 0 { "" } else { "," })?;
-            for j in 0..m.cols() {
-                let sep = if j == 0 { "" } else { "," };
-                match values.next() {
-                    Some(u32::MAX) | None => write!(w, "{sep}null")?,
-                    Some(v) => write!(w, "{sep}{v}")?,
+            out.extend_from_slice(if i == 0 { b"[" } else { b",[" });
+            for (j, v) in values.take(m.cols()).enumerate() {
+                if j > 0 {
+                    out.push(b',');
+                }
+                if v == u32::MAX {
+                    out.extend_from_slice(b"null");
+                } else {
+                    push_u32(&mut out, v);
                 }
             }
-            write!(w, "]")?;
+            out.push(b']');
+            if out.len() >= FULL {
+                w.write_all(&out)?;
+                out.clear();
+            }
         }
-        write!(w, "]")?;
-        Ok(())
+        out.push(b']');
+        w.write_all(&out)
     };
     write!(w, r#"{{"sources":"#)?;
     points(w, source_points, sources)?;
@@ -114,40 +191,71 @@ pub fn polyline6(points: &[Coord]) -> String {
 /// The isochrones as a GeoJSON `FeatureCollection`: a `MultiPolygon` per
 /// limit, largest first, then the snapped point.
 pub fn isochrone_geojson(source: &Snapped, isochrones: &[Isochrone]) -> String {
-    let ring = |r: &[Coord]| {
-        // GeoJSON rings are closed.
-        let points: Vec<String> = r.iter().chain(r.first()).map(position).collect();
-        format!("[{}]", points.join(","))
-    };
-    let mut features = Vec::new();
+    let points: usize = isochrones
+        .iter()
+        .flat_map(|iso| &iso.polygons)
+        .map(|(outer, holes)| outer.len() + holes.iter().map(|h| h.len() + 1).sum::<usize>())
+        .sum();
+    let mut out = Vec::with_capacity(1024 + 28 * points);
+    out.extend_from_slice(br#"{"type":"FeatureCollection","features":["#);
     for iso in isochrones.iter().rev() {
-        let polygons: Vec<String> = iso
-            .polygons
-            .iter()
-            .map(|(outer, holes)| {
-                let rings: Vec<String> = std::iter::once(outer)
-                    .chain(holes)
-                    .map(|r| ring(r))
-                    .collect();
-                format!("[{}]", rings.join(","))
-            })
-            .collect();
-        features.push(format!(
-            "{{\"type\":\"Feature\",\"properties\":{{\"time_s\":{},\"minutes\":{}}},\
-             \"geometry\":{{\"type\":\"MultiPolygon\",\"coordinates\":[{}]}}}}",
+        let properties = format!(
+            r#"{{"type":"Feature","properties":{{"time_s":{},"minutes":{}}},"geometry":{{"type":"MultiPolygon","coordinates":["#,
             iso.limit_ms / 1000,
             iso.limit_ms as f64 / 60_000.0,
-            polygons.join(",")
-        ));
+        );
+        out.extend_from_slice(properties.as_bytes());
+        for (i, (outer, holes)) in iso.polygons.iter().enumerate() {
+            out.extend_from_slice(if i > 0 { b",[" } else { b"[" });
+            for (k, ring) in std::iter::once(outer).chain(holes).enumerate() {
+                out.extend_from_slice(if k > 0 { b",[" } else { b"[" });
+                // GeoJSON rings are closed.
+                push_positions(&mut out, ring.iter().chain(ring.first()));
+                out.push(b']');
+            }
+            out.push(b']');
+        }
+        out.extend_from_slice(b"]}},");
     }
-    features.push(format!(
-        "{{\"type\":\"Feature\",\"properties\":{{\"snapped_distance_m\":{:.1}}},\
-         \"geometry\":{{\"type\":\"Point\",\"coordinates\":{}}}}}",
+    let point = format!(
+        r#"{{"type":"Feature","properties":{{"snapped_distance_m":{:.1}}},"geometry":{{"type":"Point","coordinates":{}}}}}]}}"#,
         source.distance_m,
         position(&source.coord)
-    ));
-    format!(
-        "{{\"type\":\"FeatureCollection\",\"features\":[{}]}}",
-        features.join(",")
-    )
+    );
+    out.extend_from_slice(point.as_bytes());
+    text(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_written_as_the_standard_library_does() {
+        let mut values = vec![
+            0, 1, 9, 10, 11, 99, 100, 101, 9_999_999, 10_000_000, 10_000_001,
+        ];
+        values.extend([
+            1_799_999_999,
+            1_800_000_000,
+            i32::MAX as u32,
+            u32::MAX - 1,
+            u32::MAX,
+        ]);
+        // Powers of ten and their neighbors, then values spread over all.
+        for p in 0..10 {
+            values.extend([10u32.pow(p) - 1, 10u32.pow(p), 10u32.pow(p) + 1]);
+        }
+        values.extend((0..200_000u32).map(|i| i.wrapping_mul(2_654_435_761)));
+        for v in values {
+            let mut out = Vec::new();
+            push_u32(&mut out, v);
+            assert_eq!(text(out), v.to_string());
+            for e7 in [v as i32, (v as i32).wrapping_neg()] {
+                let mut out = Vec::new();
+                push_degrees(&mut out, e7);
+                assert_eq!(text(out), format!("{:.7}", f64::from(e7) / 1e7), "{e7}");
+            }
+        }
+    }
 }

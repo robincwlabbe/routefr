@@ -16,11 +16,12 @@
 //! counterclockwise, holes clockwise, and each hole goes to the smallest
 //! outer ring around it.
 
-use std::collections::HashMap;
+/// The value of a vertex that is never inside.
+pub const UNREACHED: u32 = u32::MAX;
 
 /// Values at the vertices of a regular grid: `nx` by `ny` vertices, `cell`
 /// apart, vertex `(i, j)` at `origin + (i, j) * cell` with value
-/// `values[j * nx + i]`. Infinite values are never inside.
+/// `values[j * nx + i]`, or [`UNREACHED`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid {
     /// Vertices along x.
@@ -32,7 +33,7 @@ pub struct Grid {
     /// Distance between two vertices.
     pub cell: f64,
     /// Values at the vertices, row by row.
-    pub values: Vec<f64>,
+    pub values: Vec<u32>,
 }
 
 /// A polygon: its outer ring (counterclockwise) and its holes (clockwise).
@@ -61,138 +62,249 @@ impl Grid {
         )
     }
 
-    /// Value at vertex `(i, j)`, infinite beyond the grid.
-    fn value(&self, i: i64, j: i64) -> f64 {
+    /// Value at vertex `(i, j)`, if it is on the grid and reached.
+    fn value(&self, i: i64, j: i64) -> Option<f64> {
         if i < 0 || j < 0 || i >= self.nx as i64 || j >= self.ny as i64 {
-            f64::INFINITY
-        } else {
-            self.values[j as usize * self.nx + i as usize]
+            return None;
         }
+        let v = self.values[j as usize * self.nx + i as usize];
+        (v != UNREACHED).then_some(v.into())
     }
 }
 
-/// Which edge of the grid a boundary point lies on: the edge from vertex
-/// `(i, j)` to `(i + 1, j)` (horizontal) or to `(i, j + 1)` (vertical).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct EdgeKey {
-    i: i64,
-    j: i64,
-    vertical: bool,
+/// Columns of bits before those of the grid: whole words, so that the bits
+/// of a row start on one.
+const PAD: usize = 64;
+
+/// A bit for each vertex of the grid and around it, at `(c, r)` for vertex
+/// `(c - PAD, r - 1)`, or for the grid edge that starts there.
+struct Bits {
+    /// Words per row.
+    width: usize,
+    words: Vec<u64>,
 }
+
+impl Bits {
+    fn get(&self, c: usize, r: usize) -> bool {
+        self.words[r * self.width + c / 64] >> (c % 64) & 1 != 0
+    }
+
+    fn row(&self, r: usize) -> &[u64] {
+        &self.words[r * self.width..(r + 1) * self.width]
+    }
+
+    /// The vertices of `grid` whose value is at most `level`. The first and
+    /// last rows, and the first word and last bit of every row, are empty.
+    fn inside(grid: &Grid, level: u32) -> Self {
+        let level = level.min(UNREACHED - 1);
+        let width = 1 + (grid.nx + 1).div_ceil(64);
+        let mut words = vec![0u64; width * (grid.ny + 2)];
+        for (j, values) in grid.values.chunks_exact(grid.nx).enumerate() {
+            let row = &mut words[(j + 1) * width + PAD / 64..];
+            for (word, values) in row.iter_mut().zip(values.chunks(64)) {
+                for (k, bytes) in values.chunks(8).enumerate() {
+                    let byte = bytes
+                        .iter()
+                        .enumerate()
+                        .fold(0, |b, (i, &v)| b | u64::from(v <= level) << i);
+                    *word |= byte << (8 * k);
+                }
+            }
+        }
+        Self { width, words }
+    }
+}
+
+/// The grid edges in one direction that the boundary crosses, numbered row
+/// by row, and the ring that goes through each.
+struct Crossings {
+    at: Bits,
+    /// Number of crossings before each word.
+    before: Vec<u32>,
+    /// By number, `NO_RING` until its ring is followed.
+    ring: Vec<u32>,
+}
+
+const NO_RING: u32 = u32::MAX;
+
+impl Crossings {
+    fn new(at: Bits) -> Self {
+        let mut count = 0;
+        let before = at
+            .words
+            .iter()
+            .map(|w| {
+                let before = count;
+                count += w.count_ones();
+                before
+            })
+            .collect();
+        Self {
+            at,
+            before,
+            ring: vec![NO_RING; count as usize],
+        }
+    }
+
+    /// The ring through the crossed edge at `(c, r)`.
+    fn ring(&mut self, c: usize, r: usize) -> &mut u32 {
+        let w = r * self.at.width + c / 64;
+        let below = self.at.words[w] & ((1 << (c % 64)) - 1);
+        &mut self.ring[(self.before[w] + below.count_ones()) as usize]
+    }
+
+    /// The last crossed edge of row `r` before column `c`.
+    fn last_before(&self, c: usize, r: usize) -> Option<usize> {
+        let row = self.at.row(r);
+        let mut word = row[c / 64] & ((1 << (c % 64)) - 1);
+        let mut w = c / 64;
+        while word == 0 {
+            w = w.checked_sub(1)?;
+            word = row[w];
+        }
+        Some(64 * w + 63 - word.leading_zeros() as usize)
+    }
+}
+
+/// Sides of a cell.
+const BOTTOM: usize = 0;
+const RIGHT: usize = 1;
+const TOP: usize = 2;
+const LEFT: usize = 3;
+
+/// The side the boundary leaves a cell by, from its inside corners (bottom
+/// left 1, bottom right 2, top right 4, top left 8) and the side it came
+/// in by, with the inside on its left.
+const LEAVES_BY: [[usize; 4]; 16] = {
+    let mut table = [[usize::MAX; 4]; 16];
+    table[1][BOTTOM] = LEFT;
+    table[2][RIGHT] = BOTTOM;
+    table[3][RIGHT] = LEFT;
+    table[4][TOP] = RIGHT;
+    table[5][BOTTOM] = RIGHT;
+    table[5][TOP] = LEFT;
+    table[6][TOP] = BOTTOM;
+    table[7][TOP] = LEFT;
+    table[8][LEFT] = TOP;
+    table[9][BOTTOM] = TOP;
+    table[10][LEFT] = BOTTOM;
+    table[10][RIGHT] = TOP;
+    table[11][RIGHT] = TOP;
+    table[12][LEFT] = RIGHT;
+    table[13][BOTTOM] = RIGHT;
+    table[14][LEFT] = BOTTOM;
+    table
+};
 
 /// Polygons enclosing the vertices of `grid` whose value is at most
 /// `level`.
-pub fn contour(grid: &Grid, level: f64) -> Vec<Polygon> {
-    let inside = |i: i64, j: i64| grid.value(i, j) <= level;
-    // Boundary pieces, by the edge they start from: the edge they end on.
-    let mut next: HashMap<EdgeKey, EdgeKey> = HashMap::new();
-    for j in -1..grid.ny as i64 {
-        for i in -1..grid.nx as i64 {
-            let case = usize::from(inside(i, j))
-                | usize::from(inside(i + 1, j)) << 1
-                | usize::from(inside(i + 1, j + 1)) << 2
-                | usize::from(inside(i, j + 1)) << 3;
-            let bottom = EdgeKey {
-                i,
-                j,
-                vertical: false,
-            };
-            let top = EdgeKey {
-                i,
-                j: j + 1,
-                vertical: false,
-            };
-            let left = EdgeKey {
-                i,
-                j,
-                vertical: true,
-            };
-            let right = EdgeKey {
-                i: i + 1,
-                j,
-                vertical: true,
-            };
-            // Corners: bottom left 1, bottom right 2, top right 4, top left 8.
-            let pieces: &[(EdgeKey, EdgeKey)] = match case {
-                1 => &[(bottom, left)],
-                2 => &[(right, bottom)],
-                3 => &[(right, left)],
-                4 => &[(top, right)],
-                5 => &[(bottom, right), (top, left)],
-                6 => &[(top, bottom)],
-                7 => &[(top, left)],
-                8 => &[(left, top)],
-                9 => &[(bottom, top)],
-                10 => &[(left, bottom), (right, top)],
-                11 => &[(right, top)],
-                12 => &[(left, right)],
-                13 => &[(bottom, right)],
-                14 => &[(left, bottom)],
-                _ => &[],
-            };
-            for &(from, to) in pieces {
-                let previous = next.insert(from, to);
-                debug_assert!(previous.is_none(), "an edge starts two pieces");
+///
+/// Rings are found from their lowest point, going up the rows. It is on a
+/// vertical grid edge: just below a ring, the vertex under that edge is
+/// outside of an outer ring, but inside, around a hole. From there to the
+/// left, the first boundary met is the outer ring around the hole, or
+/// another hole in it, both followed before.
+pub fn contour(grid: &Grid, level: u32) -> Vec<Polygon> {
+    if grid.values.is_empty() {
+        return Vec::new();
+    }
+    let inside = Bits::inside(grid, level);
+    let width = inside.width;
+    // Edges from `(c, r)` to `(c + 1, r)`, then to `(c, r + 1)`.
+    let mut horizontal = vec![0u64; inside.words.len()];
+    let mut vertical = vec![0u64; inside.words.len()];
+    for r in 0..=grid.ny {
+        let (row, above) = (inside.row(r), inside.row(r + 1));
+        for w in 0..width {
+            let next = row.get(w + 1).map_or(0, |n| n << 63);
+            horizontal[r * width + w] = row[w] ^ (row[w] >> 1 | next);
+            vertical[r * width + w] = row[w] ^ above[w];
+        }
+    }
+    let crossings = |words| Crossings::new(Bits { width, words });
+    let (mut horizontal, mut vertical) = (crossings(horizontal), crossings(vertical));
+
+    let mut polygons: Vec<Polygon> = Vec::new();
+    // Polygon each ring belongs to.
+    let mut polygon_of: Vec<usize> = Vec::new();
+    for r in 0..=grid.ny {
+        for w in 0..width {
+            let mut starts = vertical.at.row(r)[w];
+            while starts != 0 {
+                let c = 64 * w + starts.trailing_zeros() as usize;
+                starts &= starts - 1;
+                if *vertical.ring(c, r) != NO_RING {
+                    continue;
+                }
+                let number = polygon_of.len() as u32;
+                let is_hole = inside.get(c, r);
+                let mut ring = Vec::new();
+                // The cell the boundary goes into, and by which side.
+                let start = if is_hole {
+                    (c - 1, r, RIGHT)
+                } else {
+                    (c, r, LEFT)
+                };
+                let (mut c, mut r, mut side) = start;
+                loop {
+                    // The edge it comes by: `(c, r)` up or right, or the
+                    // same of the next cell.
+                    let (ec, er, up) = match side {
+                        BOTTOM => (c, r, false),
+                        TOP => (c, r + 1, false),
+                        LEFT => (c, r, true),
+                        _ => (c + 1, r, true),
+                    };
+                    let through = if up { &mut vertical } else { &mut horizontal };
+                    *through.ring(ec, er) = number;
+                    ring.push(crossing(grid, level, ec, er, up));
+                    let case = usize::from(inside.get(c, r))
+                        | usize::from(inside.get(c + 1, r)) << 1
+                        | usize::from(inside.get(c + 1, r + 1)) << 2
+                        | usize::from(inside.get(c, r + 1)) << 3;
+                    (c, r, side) = match LEAVES_BY[case][side] {
+                        BOTTOM => (c, r - 1, TOP),
+                        RIGHT => (c + 1, r, LEFT),
+                        TOP => (c, r + 1, BOTTOM),
+                        _ => (c - 1, r, RIGHT),
+                    };
+                    if (c, r, side) == start {
+                        break;
+                    }
+                }
+                if is_hole {
+                    let (c, r) = (start.0 + 1, start.1);
+                    let left = horizontal
+                        .last_before(c, r)
+                        .expect("the boundary goes around the inside");
+                    let polygon = polygon_of[*horizontal.ring(left, r) as usize];
+                    polygons[polygon].holes.push(ring);
+                    polygon_of.push(polygon);
+                } else {
+                    polygon_of.push(polygons.len());
+                    polygons.push(Polygon {
+                        outer: ring,
+                        holes: Vec::new(),
+                    });
+                }
             }
         }
-    }
-
-    // Chain the pieces into rings, in a fixed order.
-    let mut starts: Vec<EdgeKey> = next.keys().copied().collect();
-    starts.sort_unstable_by_key(|k| (k.j, k.i, k.vertical));
-    let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
-    for start in starts {
-        let Some(mut to) = next.remove(&start) else {
-            continue;
-        };
-        let mut ring = vec![crossing(grid, level, start)];
-        while to != start {
-            ring.push(crossing(grid, level, to));
-            to = next
-                .remove(&to)
-                .expect("every boundary piece is followed by another");
-        }
-        rings.push(ring);
-    }
-
-    let (outers, holes): (Vec<_>, Vec<_>) = rings.into_iter().partition(|r| area(r) > 0.0);
-    let mut polygons: Vec<Polygon> = outers
-        .into_iter()
-        .map(|outer| Polygon {
-            outer,
-            holes: Vec::new(),
-        })
-        .collect();
-    for hole in holes {
-        let p = hole[0];
-        let around = polygons
-            .iter_mut()
-            .filter(|poly| ring_contains(&poly.outer, p))
-            .min_by(|a, b| area(&a.outer).total_cmp(&area(&b.outer)));
-        around
-            .expect("a hole lies inside an outer ring")
-            .holes
-            .push(hole);
     }
     polygons
 }
 
-/// Where the boundary crosses `edge`: interpolated between its vertices,
-/// kept off them.
-fn crossing(grid: &Grid, level: f64, edge: EdgeKey) -> (f64, f64) {
-    let (di, dj) = if edge.vertical { (0, 1) } else { (1, 0) };
-    let (a, b) = (
-        grid.value(edge.i, edge.j),
-        grid.value(edge.i + di, edge.j + dj),
-    );
-    let t = if a.is_finite() && b.is_finite() && a != b {
-        ((level - a) / (b - a)).clamp(0.1, 0.9)
-    } else {
-        0.5
+/// Where the boundary crosses the grid edge at `(c, r)`, going up or right:
+/// interpolated between its vertices, kept off them.
+fn crossing(grid: &Grid, level: u32, c: usize, r: usize, up: bool) -> (f64, f64) {
+    let (i, j) = (c as i64 - PAD as i64, r as i64 - 1);
+    let (di, dj) = if up { (0, 1) } else { (1, 0) };
+    let t = match (grid.value(i, j), grid.value(i + di, j + dj)) {
+        (Some(a), Some(b)) if a != b => ((f64::from(level) - a) / (b - a)).clamp(0.1, 0.9),
+        _ => 0.5,
     };
     let (x0, y0) = (
-        grid.origin.0 + edge.i as f64 * grid.cell,
-        grid.origin.1 + edge.j as f64 * grid.cell,
+        grid.origin.0 + i as f64 * grid.cell,
+        grid.origin.1 + j as f64 * grid.cell,
     );
     (
         x0 + t * di as f64 * grid.cell,
@@ -243,7 +355,7 @@ mod tests {
         }
     }
 
-    fn grid(nx: usize, ny: usize, values: Vec<f64>) -> Grid {
+    fn grid(nx: usize, ny: usize, values: Vec<u32>) -> Grid {
         Grid {
             nx,
             ny,
@@ -263,14 +375,14 @@ mod tests {
         let (mut vertices, mut holes) = (0, 0);
         for _ in 0..3000 {
             let (nx, ny) = (1 + rng.below(12) as usize, 1 + rng.below(12) as usize);
-            let values: Vec<f64> = (0..nx * ny)
+            let values: Vec<u32> = (0..nx * ny)
                 .map(|_| match rng.below(5) {
-                    0 => f64::INFINITY,
-                    _ => rng.below(100) as f64,
+                    0 => UNREACHED,
+                    _ => rng.below(100) as u32,
                 })
                 .collect();
             let g = grid(nx, ny, values);
-            let level = rng.below(100) as f64;
+            let level = rng.below(100) as u32;
             let polygons = contour(&g, level);
             for p in &polygons {
                 assert!(area(&p.outer) > 0.0);
@@ -314,30 +426,31 @@ mod tests {
         // lone vertex at (6, 0).
         #[rustfmt::skip]
         let values = [
-            0., 0., 0., 0., 0., 9., 0.,
-            0., 9., 9., 9., 0., 9., 9.,
-            0., 9., 9., 9., 0., 9., 9.,
-            0., 9., 9., 9., 0., 9., 9.,
-            0., 0., 0., 0., 0., 9., 9.,
+            0, 0, 0, 0, 0, 90, 0,
+            0, 90, 90, 90, 0, 90, 90,
+            0, 90, 90, 90, 0, 90, 90,
+            0, 90, 90, 90, 0, 90, 90,
+            0, 0, 0, 0, 0, 90, 90,
         ];
         let g = grid(7, 5, values.to_vec());
-        // Level halfway between 0 and 9: boundaries cross edges halfway.
-        let mut polygons = contour(&g, 4.5);
+        // Level halfway between 0 and 90: boundaries cross edges halfway.
+        let mut polygons = contour(&g, 45);
         polygons.sort_by(|a, b| area(&b.outer).total_cmp(&area(&a.outer)));
         assert_eq!(polygons.len(), 2);
         assert_eq!(polygons[0].holes.len(), 1);
         assert!(polygons[1].holes.is_empty());
         // The lone vertex gets a diamond of half cells: area 2 * 5 * 5.
         assert!((area(&polygons[1].outer) - 50.0).abs() < 1e-9);
-        assert!(contour(&g, -1.0).is_empty());
+        assert!(contour(&grid(2, 1, vec![9, UNREACHED]), 8).is_empty());
+        assert_eq!(contour(&grid(2, 1, vec![9, UNREACHED]), u32::MAX).len(), 1);
     }
 
     #[test]
     fn crossings_follow_the_values() {
-        // Two vertices, 0 and 10, level 2.5: the boundary crosses a quarter
+        // Two vertices, 0 and 100, level 25: the boundary crosses a quarter
         // of the way, then the grid edge is closed halfway to infinity.
-        let g = grid(2, 1, vec![0.0, 10.0]);
-        let polygons = contour(&g, 2.5);
+        let g = grid(2, 1, vec![0, 100]);
+        let polygons = contour(&g, 25);
         assert_eq!(polygons.len(), 1);
         assert!(polygons[0].outer.contains(&(102.5, -50.0)));
     }

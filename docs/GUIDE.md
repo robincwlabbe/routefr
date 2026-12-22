@@ -63,13 +63,13 @@ pip install ../../target/wheels/routefr-*.whl
 **Docker.** L'image contient les quatre programmes, sans données ; le
 serveur en est le point d'entrée et écoute sur le port 8080. Elle est
 publiée pour chaque version sur
-[`ghcr.io/robincwlabbe/routefr`](https://github.com/robincwlabbe/routefr/pkgs/container/routefr) (étiquettes `0.1.0`, `0.1`
+[`ghcr.io/robincwlabbe/routefr`](https://github.com/robincwlabbe/routefr/pkgs/container/routefr) (étiquettes `0.2.0`, `0.2`
 et `latest`), pour linux/amd64 et linux/arm64. Les exemples de ce guide
 l'appellent `routefr` :
 
 ```bash
-docker pull ghcr.io/robincwlabbe/routefr:0.1.0
-docker tag ghcr.io/robincwlabbe/routefr:0.1.0 routefr
+docker pull ghcr.io/robincwlabbe/routefr:0.2.0
+docker tag ghcr.io/robincwlabbe/routefr:0.2.0 routefr
 ```
 
 ou la construisent depuis le dépôt : `docker build -t routefr .`
@@ -131,12 +131,11 @@ Options de `routefr-server` :
 | `--geocode <index>` | aucun | index d'adresses : active `/geocode` et `/reverse` |
 | `--workers <n>` | un par cœur | requêtes calculées à la fois ; les autres attendent |
 | `--isochrones <n>` | la moitié des cœurs | isochrones calculées à la fois, parmi les `workers` |
-| `--matrix-threads <n>` | un par cœur | threads d'une matrice, et du géocodage par lots |
+| `--matrix-threads <n>` | un par cœur | threads d'une matrice, de la grille d'une isochrone et du géocodage par lots |
 | `--max-matrix-cells <n>` | 25 000 000 | cases d'une matrice au plus (5 000 × 5 000) |
 | `--max-snap-m <m>` | 5 000 | distance au plus entre un point et la route |
 | `--max-isochrone-minutes <m>` | 120 | durée d'une isochrone au plus |
 | `--min-isochrone-cell-m <m>` | 50 | maille d'une isochrone au moins |
-| `--phast-from-minutes <m>` | jamais | isochrones de cette durée ou plus par PHAST (D19) |
 | `--max-geocode-queries <n>` | 10 000 | adresses d'un `POST /geocode` au plus |
 
 Le serveur n'a ni authentification, ni TLS, ni limite de débit par
@@ -152,17 +151,18 @@ Mesuré sur un Apple M1 Pro (8 cœurs, 16 Go) ; le détail est dans
 
 | zone | import du graphe | fichier | serveur au repos | serveur sous charge |
 |---|---|---|---|---|
-| département (Alpes-Maritimes) | 1,8 s, 0,2 Go | 45 Mo | 62 Mo | quelques centaines de Mo |
-| région (Île-de-France) | 18 s, 0,9 Go | 234 Mo | 0,3 Go | moins de 1 Go |
-| France (avec la Corse) | 6 à 7 min, 13 Go au plus | 5,1 Go | 6,5 Go | 7 à 10 Go |
+| département (Alpes-Maritimes) | 1,6 s, 0,2 Go | 32 Mo | 38 Mo | quelques centaines de Mo |
+| région (Île-de-France) | 15 s, 0,8 Go | 179 Mo | 0,2 Go | 0,4 à 1,8 Go |
+| France (avec la Corse) | 5 min 10 s à 5 min 30 s, 13,6 Go au plus | 3,7 Go | 3,9 Go | 4 à 6,8 Go |
 | index d'adresses France | 22 s, 3,4 Go | 804 Mo | + 0,9 Go | |
 
-- **Pour servir la France** : 16 Go de mémoire au moins, 32 Go pour être à
-  l'aise avec l'index d'adresses et des isochrones longues en nombre ; 8
-  cœurs donnent environ 2 500 trajets par seconde et une matrice
-  1 000 × 1 000 en 0,1 s. Les matrices et le géocodage par lots profitent
+- **Pour servir la France** : 16 Go de mémoire suffisent, avec l'index
+  d'adresses et des isochrones longues en nombre. 8 Go devraient convenir
+  à un usage plus léger (4,8 Go au repos avec l'index), ce qui n'a pas été
+  essayé. 8 cœurs donnent environ 6 800 trajets par seconde et une matrice
+  1 000 × 1 000 en 0,07 s. Les matrices et le géocodage par lots profitent
   de chaque cœur de plus.
-- **Pour importer la France** : 16 Go suffisent (13 Go au plus mesurés,
+- **Pour importer la France** : 16 Go suffisent (13,6 Go au plus mesurés,
   dont une partie compressée par macOS). L'import peut se faire sur une
   autre machine que le service : les fichiers sont les mêmes sur x86-64 et
   ARM (petit-boutistes).
@@ -171,7 +171,9 @@ Mesuré sur un Apple M1 Pro (8 cœurs, 16 Go) ; le détail est dans
 
 ## Déploiement
 
-**Docker.** L'image ne contient que les programmes (126 Mo) ; les données
+**Docker.** L'image ne contient que les programmes et les bibliothèques
+système qu'ils chargent (8,6 Mo), sans shell : pour regarder dans un
+conteneur, `docker debug`, `docker logs` ou `docker cp`. Les données
 viennent d'un volume. Elles peuvent être préparées sur une autre machine,
 qui tient l'import (16 Go pour la France), puis copiées sur le serveur :
 les fichiers sont les mêmes sur x86-64 et ARM.
@@ -179,11 +181,11 @@ les fichiers sont les mêmes sur x86-64 et ARM.
 ```bash
 scp data/graphs/france.graph data/ban/france.geocode serveur:/srv/routefr/
 docker run -d --name routefr --restart unless-stopped -p 8080:8080 \
-    -v /srv/routefr:/data:ro ghcr.io/robincwlabbe/routefr:0.1.0 \
+    -v /srv/routefr:/data:ro ghcr.io/robincwlabbe/routefr:0.2.0 \
     /data/france.graph --geocode /data/france.geocode
 ```
 
-Fixer la version de l'image (`0.1.0` plutôt que `latest`) : une version
+Fixer la version de l'image (`0.2.0` plutôt que `latest`) : une version
 qui change le format des fichiers refuse les anciens, et la mise à jour du
 programme se fait alors avec celle des données.
 
@@ -193,7 +195,7 @@ lance le serveur sous un utilisateur dédié, avec ses fichiers dans
 tête du fichier.
 
 **Mettre à jour les données sans coupure.** Le serveur France met environ
-10 s à démarrer. Pour ne pas couper le service : importer le nouveau
+3 s à démarrer. Pour ne pas couper le service : importer le nouveau
 graphe à côté de l'ancien, lancer un second serveur sur un autre port,
 vérifier qu'il répond (`GET /info`), basculer le mandataire, puis arrêter
 l'ancien. La procédure de mise à jour des données est dans

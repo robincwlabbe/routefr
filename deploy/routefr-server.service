@@ -6,7 +6,7 @@
 #   sudo cp deploy/routefr-server.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now routefr-server
 #
-# The server loads its files at start (about 10 s and 6.5 GB for France):
+# The server loads its files at start (about 3 s and 3.9 GB for France):
 # after replacing them, `systemctl restart routefr-server`.
 
 [Unit]
@@ -28,7 +28,8 @@ ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true
 ReadOnlyPaths=/var/lib/routefr
-# France: 6.5 GB at rest, 7 to 10 GB under load (docs/PERFORMANCES.md).
+# France: 3.9 GB at rest, 4 to 6.8 GB under load, 0.9 GB more with the
+# address index (docs/PERFORMANCES.md); the rest is room for large matrices.
 MemoryHigh=11G
 
 [Install]

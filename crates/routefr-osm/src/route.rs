@@ -35,14 +35,11 @@
 
 use std::sync::Arc;
 
-use routefr_core::{
-    BoundedSearch, ChQuery, Cost, CostMatrix, Graph, IdMap, NodeId, Path, Phast, many_to_many,
-};
+use routefr_core::{BoundedSearch, ChQuery, Cost, CostMatrix, NodeId, Path, many_to_many};
 
 use crate::coord::Coord;
 use crate::road_graph::{LinkPosition, RoadGraph};
 use crate::snap::Snapped;
-use crate::turns::reversed;
 
 /// Points snapped this close to a node, in meters, are moved onto it.
 pub const NODE_SNAP_M: f64 = 1.0;
@@ -87,17 +84,6 @@ pub struct ReachedEdge {
     pub from: LinkPosition,
     /// Time to reach `from`, in milliseconds.
     pub time_ms: u64,
-}
-
-/// How [`Router::reach_with`] finds the states within the limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReachSearch {
-    /// Dijkstra on the turn graph, stopped at the limit: its work grows
-    /// with the area reached.
-    Dijkstra,
-    /// PHAST on the contraction hierarchy: the same work for every source
-    /// and limit, a sweep of the whole graph.
-    Phast,
 }
 
 /// Everything reachable from a point within a time limit: see
@@ -169,8 +155,6 @@ impl Search {
 /// What a [`Router`] reads but never changes, built once per graph and
 /// shared by every router on it ([`Router::with_index`]).
 pub struct RouterIndex {
-    /// The turn graph reversed: the states leading into each state.
-    before: Graph,
     /// States that are copies of their edge's state (restrictions), by
     /// edge.
     copies: Vec<(u32, NodeId)>,
@@ -203,7 +187,6 @@ impl RouterIndex {
             next[head as usize] += 1;
         }
         Self {
-            before: reversed(turns.graph()),
             copies,
             first_in,
             edges_in,
@@ -217,8 +200,6 @@ pub struct Router<'g> {
     graph: &'g RoadGraph,
     index: Arc<RouterIndex>,
     query: ChQuery<'g>,
-    /// PHAST on the hierarchy, made on first use.
-    phast: Option<Phast<'g>>,
 }
 
 impl<'g> Router<'g> {
@@ -234,7 +215,6 @@ impl<'g> Router<'g> {
             graph,
             index,
             query: ChQuery::new(graph.ch()),
-            phast: None,
         }
     }
 
@@ -269,6 +249,26 @@ impl<'g> Router<'g> {
             .edge_state(edge)
             .into_iter()
             .chain(self.index.copies[from..to].iter().map(|&(_, s)| s))
+    }
+
+    /// The turns into state `t` of edge `edge`: the states they come from,
+    /// with their cost.
+    fn turns_into(&self, edge: usize, t: NodeId) -> impl Iterator<Item = (NodeId, Cost)> + '_ {
+        let tail = self.graph.graph().edge_tail(edge) as usize;
+        let range = self.index.first_in[tail] as usize..self.index.first_in[tail + 1] as usize;
+        self.index.edges_in[range]
+            .iter()
+            .flat_map(|&e| self.edge_states(e as usize))
+            .flat_map(move |state| {
+                let arcs = self.graph.turns().graph().out_edges(state);
+                arcs.filter(move |arc| arc.to == t).map(move |arc| {
+                    let cost = Cost {
+                        time_ms: arc.time_ms.into(),
+                        distance_m: arc.distance_m.into(),
+                    };
+                    (state, cost)
+                })
+            })
     }
 
     /// State a route can start on at edge `edge`.
@@ -316,7 +316,7 @@ impl<'g> Router<'g> {
     /// it is within [`NODE_SNAP_M`] of it.
     fn onto_node(&self, c: Coord, s: Snapped) -> Snapped {
         let g = self.graph;
-        let last = g.link_points(s.link).0.len() as u32;
+        let last = g.link_points(s.link).len() as u32;
         let (a, b) = g.link_nodes(s.link);
         let ends = [
             (
@@ -352,7 +352,7 @@ impl<'g> Router<'g> {
 
     /// The node a snapped point is on, if it is at an end of its link.
     fn node_of(&self, s: &Snapped) -> Option<NodeId> {
-        let last = self.graph.link_points(s.link).0.len() as u32;
+        let last = self.graph.link_points(s.link).len() as u32;
         let (a, b) = self.graph.link_nodes(s.link);
         let p = s.position;
         if p.segment == 0 && p.fraction == 0.0 {
@@ -498,12 +498,8 @@ impl<'g> Router<'g> {
                     }
                     continue;
                 }
-                for arc in self.index.before.out_edges(t) {
-                    let into = Cost {
-                        time_ms: arc.time_ms.into(),
-                        distance_m: arc.distance_m.into(),
-                    };
-                    ends.push((arc.to, into, after, Some(t)));
+                for (state, into) in self.turns_into(edge, t) {
+                    ends.push((state, into, after, Some(t)));
                 }
             }
         }
@@ -536,13 +532,7 @@ impl<'g> Router<'g> {
     /// from their tail, if a route can end on them (or come back to the
     /// point's own edge). The edges the point is on are also reached from
     /// the point itself.
-    pub fn reach(&mut self, source: Snapped, limit_ms: u64) -> Reach {
-        self.reach_with(source, limit_ms, ReachSearch::Dijkstra)
-    }
-
-    /// [`Self::reach`], finding the states within the limit with `search`:
-    /// the result is the same.
-    pub fn reach_with(&mut self, source: Snapped, limit_ms: u64, search: ReachSearch) -> Reach {
+    pub fn reach(&self, source: Snapped, limit_ms: u64) -> Reach {
         let g = self.graph;
         let turns = g.turns();
         let starts = self.anchors(&source, true);
@@ -556,64 +546,52 @@ impl<'g> Router<'g> {
                 time_ms: 0,
             })
             .collect();
-        // The earliest entry into each edge through a turn. Made for each
-        // call, like the bounded search below: they start small, and a long
-        // isochrone gives its memory back when it ends.
-        let mut entries: IdMap<u64> = IdMap::new();
-        let mut entered: Vec<u32> = Vec::new();
-        let phast = &mut self.phast;
+        // The earliest entry into each edge through a turn: `edge << 32 |
+        // time`, several times for some edges.
+        let limit = limit_ms.min(u32::MAX.into());
         let state_edges = turns.state_edges();
-        let mut enter = |state: NodeId, cost: Cost| {
-            for arc in turns.graph().out_edges(state) {
-                let next = arc.to;
-                if !turns.role(next).can_end() && !sources.iter().any(|&(s, _)| s == next) {
-                    continue;
-                }
-                let edge = state_edges[next as usize];
-                // The arc costs the turn and the whole of the next edge.
-                let whole = g.graph().edge(edge as usize).time_ms;
-                let entry = cost.time_ms + u64::from(arc.time_ms - whole);
-                if entry > limit_ms {
-                    continue;
-                }
-                let slot = entries.get_or_insert(edge, u64::MAX);
-                if entry < *slot {
-                    if *slot == u64::MAX {
-                        entered.push(edge);
-                    }
-                    *slot = entry;
-                }
+        let is_source = |state: NodeId| sources.iter().any(|&(s, _)| s == state);
+        let mut entries: Vec<u64> = Vec::new();
+        // `time_ms` is when the whole of the edge of `state` is travelled.
+        let mut enter = |state: NodeId, time_ms: u64| {
+            let edge = state_edges[state as usize];
+            let entry = time_ms - u64::from(g.graph().edge(edge as usize).time_ms);
+            if entry <= limit {
+                entries.push(u64::from(edge) << 32 | entry);
             }
         };
-        let states = match search {
-            ReachSearch::Dijkstra => {
-                let mut bounded = BoundedSearch::new(turns.graph());
-                let within = bounded.run(&sources, limit_ms);
-                for &(state, cost) in within {
-                    enter(state, cost);
-                }
-                within.len()
+        // Made for each call: it starts small, and a long isochrone gives its
+        // memory back when it ends.
+        let mut bounded = BoundedSearch::new(turns.graph());
+        bounded.run(&sources, limit);
+        let mut states = 0;
+        for (state, cost) in bounded.touched() {
+            if turns.role(state).can_end() && !is_source(state) {
+                enter(state, cost.time_ms);
             }
-            ReachSearch::Phast => {
-                let phast = phast.get_or_insert_with(|| Phast::new(g.ch()));
-                phast.run(&sources);
-                let mut count = 0;
-                for (state, cost) in phast.within(limit_ms) {
-                    enter(state, cost);
-                    count += 1;
+            states += usize::from(cost.time_ms <= limit);
+        }
+        // The search starts at sources: their cost is not that of coming
+        // back through a turn.
+        for &(state, _) in &sources {
+            let edge = state_edges[state as usize] as usize;
+            for (from, turn) in self.turns_into(edge, state) {
+                if let Some(cost) = bounded.cost(from) {
+                    enter(state, cost.time_ms + turn.time_ms);
                 }
-                count
             }
-        };
-        entered.sort_unstable();
-        let mut edges: Vec<ReachedEdge> = Vec::with_capacity(entered.len() + from_start.len());
-        for &edge in entered.iter() {
-            edges.push(ReachedEdge {
+        }
+        entries.sort_unstable();
+        entries.dedup_by_key(|e| *e >> 32);
+        let mut edges: Vec<ReachedEdge> = Vec::with_capacity(entries.len() + from_start.len());
+        edges.extend(entries.iter().map(|&e| {
+            let edge = (e >> 32) as u32;
+            ReachedEdge {
                 edge,
                 from: edge_end(g, edge as usize, false),
-                time_ms: entries.get(edge).expect("entered edges have an entry"),
-            });
-        }
+                time_ms: e & u64::from(u32::MAX),
+            }
+        }));
         // The parts from the point itself go after the part of their edge
         // from its tail, or replace it if the point is at the tail.
         for r in from_start {
@@ -776,7 +754,7 @@ impl<'g> Router<'g> {
     ) -> Vec<Coord> {
         let g = self.graph;
         let (link, reversed) = g.edge_link(edge);
-        let last = g.link_points(link).0.len() as u32 + 1;
+        let last = g.link_points(link).len() as u32 + 1;
         // Positions along the link, `a` at 0 and `b` at `last`.
         let (tail, head) = if reversed {
             (f64::from(last), 0.0)
@@ -821,7 +799,7 @@ fn edge_end(g: &RoadGraph, edge: usize, head: bool) -> LinkPosition {
     let (link, reversed) = g.edge_link(edge);
     if head != reversed {
         LinkPosition {
-            segment: g.link_points(link).0.len() as u32,
+            segment: g.link_points(link).len() as u32,
             fraction: 1.0,
         }
     } else {

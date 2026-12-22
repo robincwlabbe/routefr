@@ -11,17 +11,16 @@ pub mod graph;
 pub mod id_map;
 pub mod isochrone;
 pub mod matrix;
-pub mod phast;
+mod page_map;
 pub mod scc;
 
 #[cfg(test)]
 mod testutil;
 
-pub use ch::{ChEdge, ChError, ChQuery, ContractionHierarchy};
+pub use ch::{ChError, ChQuery, ContractionHierarchy, EdgeLists, HalfEdge};
 pub use dijkstra::{Cost, Path};
 pub use graph::{Edge, Graph, GraphError, InputEdge, Meters, Millis, NodeId};
 pub use id_map::IdMap;
 pub use isochrone::BoundedSearch;
 pub use matrix::{CostMatrix, many_to_many};
-pub use phast::Phast;
 pub use scc::{Components, strongly_connected_components};

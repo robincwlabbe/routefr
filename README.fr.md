@@ -20,8 +20,8 @@ isochrones, géocodage sur la Base Adresse Nationale (BAN).
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/route.jpg" alt="Trajet de Paris à Ajaccio sur une carte, par la vallée du Rhône jusqu'à Nice, puis en ferry jusqu'en Corse"></td>
-<td width="50%"><img src="docs/images/isochrones.jpg" alt="Zones atteintes en voiture depuis Paris en 15, 30, 45 et 60 minutes"></td>
+<td width="50%"><img src="docs/images/route.webp" alt="Trajet de Paris à Ajaccio sur une carte, par la vallée du Rhône jusqu'à Nice, puis en ferry jusqu'en Corse"></td>
+<td width="50%"><img src="docs/images/isochrones.webp" alt="Zones atteintes en voiture depuis Paris en 15, 30, 45 et 60 minutes"></td>
 </tr>
 <tr>
 <td>Paris → Ajaccio : 16 h 25 min et 1 189 km, ferry depuis Nice compris (<code>GET /route</code>).</td>
@@ -29,18 +29,18 @@ isochrones, géocodage sur la Base Adresse Nationale (BAN).
 </tr>
 </table>
 
-![Trois tournées de livraison depuis Rungis dans le sud de Paris](docs/images/tours.jpg)
+![Trois tournées de livraison depuis Rungis dans le sud de Paris](docs/images/tours.webp)
 
 *45 adresses de la BAN autour de Rungis, leur matrice de temps 46 × 46
-calculée dans le processus en 6 ms, et les tournées de trois camionnettes
+calculée dans le processus en 2 ms, et les tournées de trois camionnettes
 résolues par PyVRP en 10 s
 ([`tournees.py`](crates/routefr-py/examples/tournees.py)).*
 
-![Matrices : routefr 16 ms contre 153 ms pour OSRM en 100 × 100, 125 ms contre 2,16 s en 1 000 × 1 000, 1,94 s contre 21,9 s en 5 000 × 5 000](docs/images/matrices-fr.svg)
+![Matrices : routefr 5 ms contre 153 ms pour OSRM en 100 × 100, 69 ms contre 2,16 s en 1 000 × 1 000, 988 ms contre 21,9 s en 5 000 × 5 000](docs/images/matrices-fr.svg)
 
 ![Écart de temps avec OSRM sur 1 000 trajets en France : médiane −0,01 %, 95 % à moins de 0,07 %, au plus 0,39 %](docs/images/accuracy-fr.svg)
 
-![Trajets : avec géométrie, médiane 3,07 ms contre 5,16 ms pour OSRM ; temps et distance seuls, 1,82 ms contre 2,35 ms](docs/images/routes-fr.svg)
+![Trajets : avec géométrie, médiane 0,85 ms contre 5,16 ms pour OSRM ; temps et distance seuls, 0,29 ms contre 2,35 ms](docs/images/routes-fr.svg)
 
 Conditions, commandes et tous les chiffres :
 [`docs/PERFORMANCES.md`](docs/PERFORMANCES.md). Les images sont faites par

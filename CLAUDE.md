@@ -41,8 +41,8 @@ transports en commun, profils modifiables à chaque requête.
   check <index>` : index d'adresses et taux de réussite du géocodage.
 - `python3 -I scripts/readme_visuals.py charts` : graphiques des bancs
   du README (SVG, anglais et français) ; `maps --server <url> --tours
-  <geojson>` : cartes des réponses de l'API (Chrome sans fenêtre, tuiles
-  OSM), avec un serveur sur la France et les tournées de `tournees.py`.
+  <geojson>` : cartes des réponses de l'API (Chrome sans fenêtre et
+  `cwebp`, tuiles OSM), avec un serveur sur la France et les tournées de `tournees.py`.
 - `scripts/setup_py.sh` (une fois) puis `scripts/check_py.sh` : construit
   le module Python, l'installe dans `data/tools/py` et lance ses tests.
 - `data/tools/py/bin/python -I scripts/compare_vrp.py` : vrp contre
@@ -88,7 +88,7 @@ transports en commun, profils modifiables à chaque requête.
 
 ```
 crates/
-  routefr-core/   graphe CSR, Dijkstra de référence, SCC, CH, matrices, isochrones, PHAST
+  routefr-core/   graphe CSR, Dijkstra de référence, SCC, CH, matrices, isochrones
   routefr-osm/    import OSM, profil voiture, fichier .graph, routeur, binaire routefr-osm ;
                   exemple de la bibliothèque dans examples/
   routefr-server/ API HTTP (axum), page de contrôle ; binaires routefr-server, routefr-load
@@ -100,5 +100,5 @@ deploy/           service systemd de routefr-server
 docs/             guide d'usage et de déploiement, données, performances, OpenAPI,
                   suivi, feuille de route, décisions
 scripts/          vérification, téléchargements, comparaisons
-Dockerfile        image des binaires (deux étapes, Debian slim)
+Dockerfile        image des binaires (deux étapes, image finale minimale, sans shell)
 ```

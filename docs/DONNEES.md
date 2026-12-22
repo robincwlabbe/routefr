@@ -73,21 +73,21 @@ et Leaflet de `unpkg.com`. Les serveurs de tuiles d'OpenStreetMap ont une
 qui convient à une page de contrôle, pas à un service public très
 fréquenté : pour celui-là, il faut une autre source de tuiles.
 
-**Les cartes du README** (`docs/images/*.jpg`) sont dessinées sur ces
+**Les cartes du README** (`docs/images/*.webp`) sont dessinées sur ces
 mêmes tuiles, passées en gris, et portent la mention « © OpenStreetMap
 contributors » dans leur coin. Les refaire demande quelques dizaines de
 tuiles par carte (`scripts/readme_visuals.py maps`).
 
 ## Tailles
 
-Mesurées sur les fichiers de décembre 2026 (format de graphe 5).
+Mesurées sur les fichiers de décembre 2026 (format de graphe 6).
 
 | données | téléchargement | fichier préparé | import |
 |---|---|---|---|
-| Monaco | 0,7 Mo | 0,4 Mo | 0,1 s |
-| Alpes-Maritimes | 69 Mo | 45 Mo | 1,8 s |
-| Île-de-France | 342 Mo | 234 Mo | 18 s |
-| France | 5,14 Go | 5,06 Go | 6 à 7 min |
+| Monaco | 0,7 Mo | 0,3 Mo | 0,1 s |
+| Alpes-Maritimes | 69 Mo | 32 Mo | 1,6 s |
+| Île-de-France | 342 Mo | 179 Mo | 15 s |
+| France | 5,14 Go | 3,69 Go | 5 min 10 s à 5 min 30 s |
 | France, filtrée par `filter_roads.py` | 716 Mo | le même graphe | |
 | BAN, Alpes-Maritimes | 11,3 Mo | 7,5 Mo | 0,1 s |
 | BAN, France | 1,32 Go | 804 Mo | 22 s |
@@ -115,8 +115,8 @@ l'index d'adresses de la France, 34 791 communes, 2,16 millions de voies,
    empreinte (`md5 -q` sur macOS, `md5sum` sous Linux, contre le `.md5`
    de Geofabrik).
 2. Importer dans un nouveau fichier : `routefr-osm import <extrait>
-   data/graphs/france-<date>.graph` (6 à 7 min, 13 Go au plus pour la
-   France), et de même `routefr-geocode import` pour la BAN (22 s).
+   data/graphs/france-<date>.graph` (5 min 30 s environ, 13,6 Go au
+   plus pour la France), et de même `routefr-geocode import` pour la BAN (22 s).
 3. Vérifier le nouveau graphe : `routefr-osm route` sur quelques trajets
    connus, et le nombre de nœuds et d'arêtes, qui ne doit bouger que de
    quelques pour mille. Avec OSRM sous la main,

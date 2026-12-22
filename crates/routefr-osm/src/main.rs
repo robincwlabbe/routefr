@@ -10,12 +10,12 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use routefr_core::dijkstra;
-use routefr_core::{BoundedSearch, Cost, Phast};
+use routefr_core::{BoundedSearch, Cost};
 use routefr_osm::isochrone::reached_roads;
 use routefr_osm::output;
 use routefr_osm::{
-    Coord, Isochrone, Reach, ReachGrid, ReachSearch, RoadGraph, Router, Snapped,
-    prepare_road_graph, read_roads, write_matrix,
+    Coord, Isochrone, Reach, ReachGrid, RoadGraph, Router, Snapped, prepare_road_graph, read_roads,
+    write_matrix,
 };
 
 const USAGE: &str = "\
@@ -144,7 +144,7 @@ fn import(input: &str, output: &str) -> Result<()> {
     );
     eprintln!(
         "contraction hierarchy:        {} edges, {} of them shortcuts",
-        ch.edges().len(),
+        ch.num_edges(),
         ch.num_shortcuts()
     );
     eprintln!(
@@ -173,7 +173,7 @@ fn info(path: &str) -> Result<()> {
     println!("turns: {}", g.turns().graph().num_edges());
     println!(
         "contraction hierarchy: {} edges, {} shortcuts",
-        g.ch().edges().len(),
+        g.ch().num_edges(),
         g.ch().num_shortcuts()
     );
     println!("loaded in {:.3} s", start.elapsed().as_secs_f64());
@@ -249,7 +249,7 @@ impl<'g> RoadPoints<'g> {
             if graph.is_ferry(link) {
                 continue;
             }
-            for k in 0..=graph.link_points(link).0.len() as u32 {
+            for k in 0..=graph.link_points(link).len() as u32 {
                 total += graph
                     .link_point(link, k)
                     .distance_m(graph.link_point(link, k + 1));
@@ -708,7 +708,7 @@ fn isochrone(path: &str, args: &[&str]) -> Result<()> {
     let reach = router.reach(source, max);
     let reach_time = start.elapsed();
     let start = Instant::now();
-    let grid = ReachGrid::new(&g, &reach, o.cell_m);
+    let grid = ReachGrid::new(&g, &reach, o.cell_m, 1);
     let grid_time = start.elapsed();
     eprintln!(
         "snapped {:.1} m from the point in {:.1} ms; {} min: {} states, {} road parts in {:.1} ms; \
@@ -821,7 +821,7 @@ fn isochrone_html(
         if whole[link as usize] {
             continue;
         }
-        let n = g.link_points(link).0.len() as u32 + 2;
+        let n = g.link_points(link).len() as u32 + 2;
         let points: Vec<(f64, f64)> = (0..n).map(|k| plane.to_xy(g.link_point(link, k))).collect();
         if points.iter().any(|&p| inside(p)) {
             let _ = write!(roads, "{},", flat(&points));
@@ -935,10 +935,6 @@ fn isochrone_bench(router: &mut Router, file: &str, o: &IsochroneOptions) -> Res
         sources.len(),
         o.cell_m
     );
-    // PHAST lays the hierarchy out on first use: time it apart.
-    let start = Instant::now();
-    router.reach_with(sources[0], 0, ReachSearch::Phast);
-    println!("PHAST layout (once): {:.1} ms", ms(start.elapsed()));
     let quantiles = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
         let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
@@ -949,25 +945,18 @@ fn isochrone_bench(router: &mut Router, file: &str, o: &IsochroneOptions) -> Res
         let limit = minutes * 60_000;
         let (mut search, mut grid_t, mut contour_t, mut total) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let mut search_phast = Vec::new();
-        let mut phast_differs = 0;
-        // The searches alone, from the state of the edge each point is on.
-        let (mut bare_dijkstra, mut bare_phast) = (Vec::new(), Vec::new());
+        // The search alone, from the state of the edge each point is on.
+        let mut bare = Vec::new();
         let mut bounded = BoundedSearch::new(g.turns().graph());
-        let mut phast = Phast::new(g.ch());
         let (mut states, mut points) = (Vec::new(), Vec::new());
         for (i, &source) in sources.iter().enumerate() {
             let start = Instant::now();
             let reach = router.reach(source, limit);
             let t1 = start.elapsed();
-            let grid = ReachGrid::new(g, &reach, o.cell_m);
+            let grid = ReachGrid::new(g, &reach, o.cell_m, 1);
             let t2 = start.elapsed();
             let iso = grid.isochrone(limit);
             let t3 = start.elapsed();
-            let phast_start = Instant::now();
-            let by_phast = router.reach_with(source, limit, ReachSearch::Phast);
-            search_phast.push(ms(phast_start.elapsed()));
-            phast_differs += usize::from(by_phast != reach);
             let state = g
                 .link_edges(source.link)
                 .into_iter()
@@ -976,10 +965,7 @@ fn isochrone_bench(router: &mut Router, file: &str, o: &IsochroneOptions) -> Res
             if let Some(state) = state {
                 let start = Instant::now();
                 bounded.run(&[(state, Cost::ZERO)], limit);
-                bare_dijkstra.push(ms(start.elapsed()));
-                let start = Instant::now();
-                phast.run(&[(state, Cost::ZERO)]);
-                bare_phast.push(ms(start.elapsed()));
+                bare.push(ms(start.elapsed()));
             }
             search.push(ms(t1));
             grid_t.push(ms(t2 - t1));
@@ -1013,13 +999,8 @@ fn isochrone_bench(router: &mut Router, file: &str, o: &IsochroneOptions) -> Res
             }
         }
         println!("{minutes} min:");
-        println!("  search (bounded Dijkstra) {}", quantiles(search));
-        println!(
-            "  search (PHAST)            {}  ({phast_differs} results differ)",
-            quantiles(search_phast)
-        );
-        println!("    Dijkstra alone          {}", quantiles(bare_dijkstra));
-        println!("    PHAST alone             {}", quantiles(bare_phast));
+        println!("  search                    {}", quantiles(search));
+        println!("    Dijkstra alone          {}", quantiles(bare));
         println!("  grid                      {}", quantiles(grid_t));
         println!("  polygons                  {}", quantiles(contour_t));
         println!("  total                     {}", quantiles(total));

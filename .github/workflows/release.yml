@@ -135,5 +135,7 @@ jobs:
           docker pull "$REF"
           docker image inspect "$REF" --format '{{.Os}}/{{.Architecture}}'
           docker run --rm "$REF" --help
-          docker run --rm --entrypoint sh "$REF" -c \
-            'for b in routefr-server routefr-osm routefr-geocode routefr-load; do command -v "$b" || exit 1; done'
+          # The image has no shell: each binary is started on its own.
+          for b in routefr-osm routefr-geocode routefr-load; do
+            docker run --rm --entrypoint "$b" "$REF" --help 2>&1 | grep "$b "
+          done

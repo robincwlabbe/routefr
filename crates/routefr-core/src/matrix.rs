@@ -149,39 +149,49 @@ where
     if sources.is_empty() || targets.is_empty() {
         return matrix;
     }
-    let threads = threads.max(1);
-    let buckets = Buckets::new(ch, targets, threads);
+    // No more threads than there are blocks to hand out.
+    let useful = |n: usize| threads.clamp(1, n.div_ceil(BLOCK));
+    let buckets = Buckets::new(ch, targets, useful(targets.len()));
 
     // Rows, in blocks handed out to the threads as they ask.
     let cols = targets.len();
     let blocks = Mutex::new(matrix.weights.chunks_mut(cols * BLOCK).enumerate());
-    thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                let mut search = UpwardSearch::new();
-                loop {
-                    let next = blocks.lock().expect("no thread panics").next();
-                    let Some((b, block)) = next else { break };
-                    for (k, row) in block.chunks_mut(cols).enumerate() {
-                        let source = sources[b * BLOCK + k].as_ref();
-                        search.run(ch, source, Direction::Forward, |v, d| {
-                            buckets.scan(v, d, row);
-                        });
-                    }
-                }
-            });
+    on_threads(useful(sources.len()), |_| {
+        let mut search = UpwardSearch::new();
+        loop {
+            let next = blocks.lock().expect("no thread panics").next();
+            let Some((b, block)) = next else { break };
+            for (k, row) in block.chunks_mut(cols).enumerate() {
+                let source = sources[b * BLOCK + k].as_ref();
+                search.run(ch, source, Direction::Forward, |p, d| {
+                    buckets.scan(p, d, row);
+                });
+            }
         }
     });
+    drop(blocks);
     matrix
 }
 
-/// Bucket entries of a block of targets: (node, target, cost from the node
-/// to the target).
-type Entries = Vec<(NodeId, u32, Weight)>;
+/// Bucket entries: (position, target, cost from the position to the
+/// target).
+type Entries = Vec<(u32, u32, Weight)>;
 
-/// For every node, the targets whose backward search settled it, with the
-/// cost from the node to the target; by node, then by target.
+/// For every position settled by the backward search of a target, those
+/// targets, with the cost from the position to the target. Sized to what
+/// the searches settle, not to the graph: arrays over the nodes of France
+/// took 144 MB and 8 ms for each matrix, however small.
+///
+/// Positions are dealt out to shards, each built by one thread.
 struct Buckets {
+    shards: Vec<Shard>,
+}
+
+/// The buckets of the positions that share a remainder.
+struct Shard {
+    /// Number of each position's bucket, in the order they were found.
+    bucket: IdMap<u32>,
+    /// Bucket `b` is `first[b]..first[b + 1]`, by target.
     first: Vec<u32>,
     targets: Vec<u32>,
     weights: Vec<Weight>,
@@ -192,82 +202,109 @@ impl Buckets {
     where
         S: AsRef<[(NodeId, Cost)]> + Sync,
     {
-        // Settled nodes of the targets, a block of targets at a time.
+        // Positions settled for the targets, a block of targets at a time,
+        // each block's split by shard.
         let next = AtomicUsize::new(0);
         let blocks = targets.len().div_ceil(BLOCK);
-        let mut found: Vec<(usize, Entries)> = thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads)
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut search = UpwardSearch::new();
-                        let mut mine = Vec::new();
-                        loop {
-                            let b = next.fetch_add(1, Ordering::Relaxed);
-                            if b >= blocks {
-                                break;
-                            }
-                            let mut entries = Vec::new();
-                            let first = b * BLOCK;
-                            let block = &targets[first..(first + BLOCK).min(targets.len())];
-                            for (k, starts) in block.iter().enumerate() {
-                                let (t, starts) = (first + k, starts.as_ref());
-                                search.run(ch, starts, Direction::Backward, |v, d| {
-                                    entries.push((v, t as u32, d));
-                                });
-                            }
-                            mine.push((b, entries));
-                        }
-                        mine
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|h| h.join().expect("no thread panics"))
-                .collect()
-        });
-        found.sort_unstable_by_key(|&(b, _)| b);
-
-        let n = ch.num_nodes();
-        let mut first = vec![0u32; n + 1];
-        for (_, entries) in &found {
-            for &(v, _, _) in entries {
-                first[v as usize + 1] += 1;
+        let search_blocks = || {
+            let mut search = UpwardSearch::new();
+            let mut mine: Vec<(usize, Vec<Entries>)> = Vec::new();
+            loop {
+                let b = next.fetch_add(1, Ordering::Relaxed);
+                if b >= blocks {
+                    return mine;
+                }
+                let mut entries = vec![Entries::new(); threads];
+                let first = b * BLOCK;
+                let block = &targets[first..(first + BLOCK).min(targets.len())];
+                for (k, starts) in block.iter().enumerate() {
+                    let (t, starts) = (first + k, starts.as_ref());
+                    search.run(ch, starts, Direction::Backward, |p, d| {
+                        entries[p as usize % threads].push((p, t as u32, d));
+                    });
+                }
+                mine.push((b, entries));
             }
-        }
-        for v in 0..n {
-            first[v + 1] += first[v];
-        }
-        let total = first[n] as usize;
-        let mut next = first.clone();
-        let mut bucket_targets = vec![0; total];
-        let mut weights = vec![0; total];
+        };
+        let mut found: Vec<(usize, Vec<Entries>)> = on_threads(threads, |_| search_blocks())
+            .into_iter()
+            .flatten()
+            .collect();
         // Blocks in target order, so each bucket is sorted by target.
-        for (_, entries) in found {
-            for (v, t, d) in entries {
-                let k = next[v as usize] as usize;
-                bucket_targets[k] = t;
-                weights[k] = d;
-                next[v as usize] += 1;
-            }
-        }
-        Self {
-            first,
-            targets: bucket_targets,
-            weights,
-        }
+        found.sort_unstable_by_key(|&(b, _)| b);
+        let shards = on_threads(threads, |s| {
+            Shard::new(found.iter().map(|(_, entries)| &entries[s]))
+        });
+        Self { shards }
     }
 
-    /// Improves `row` with the paths through `v`, reached at cost `d`.
-    fn scan(&self, v: NodeId, d: Weight, row: &mut [Weight]) {
-        let range = self.first[v as usize] as usize..self.first[v as usize + 1] as usize;
-        for (&t, &w) in self.targets[range.clone()].iter().zip(&self.weights[range]) {
+    /// Improves `row` with the paths through `p`, reached at cost `d`.
+    fn scan(&self, p: u32, d: Weight, row: &mut [Weight]) {
+        let shard = &self.shards[p as usize % self.shards.len()];
+        let Some(b) = shard.bucket.get(p) else { return };
+        let range = shard.first[b as usize] as usize..shard.first[b as usize + 1] as usize;
+        let entries = shard.targets[range.clone()]
+            .iter()
+            .zip(&shard.weights[range]);
+        for (&t, &w) in entries {
             let cell = &mut row[t as usize];
             if d + w < *cell {
                 *cell = d + w;
             }
         }
     }
+}
+
+impl Shard {
+    fn new<'a>(blocks: impl Iterator<Item = &'a Entries> + Clone) -> Self {
+        let mut bucket: IdMap<u32> = IdMap::new();
+        // Bucket of each entry, then the size of each bucket.
+        let mut numbers: Vec<u32> = Vec::with_capacity(blocks.clone().map(Vec::len).sum());
+        let mut first = vec![0u32];
+        for &(p, _, _) in blocks.clone().flatten() {
+            let new = first.len() as u32 - 1;
+            let b = *bucket.get_or_insert(p, new);
+            if b == new {
+                first.push(0);
+            }
+            first[b as usize + 1] += 1;
+            numbers.push(b);
+        }
+        for b in 1..first.len() {
+            first[b] += first[b - 1];
+        }
+        let mut next = first.clone();
+        let mut targets = vec![0; numbers.len()];
+        let mut weights = vec![0; numbers.len()];
+        for (&b, &(_, t, d)) in numbers.iter().zip(blocks.flatten()) {
+            let k = &mut next[b as usize];
+            targets[*k as usize] = t;
+            weights[*k as usize] = d;
+            *k += 1;
+        }
+        Self {
+            bucket,
+            first,
+            targets,
+            weights,
+        }
+    }
+}
+
+/// Runs `work(0)`, `work(1)`... up to `threads` at once, the first on the
+/// calling thread, and gives their results in order.
+fn on_threads<R: Send>(threads: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    let work = &work;
+    thread::scope(|scope| {
+        let others: Vec<_> = (1..threads).map(|k| scope.spawn(move || work(k))).collect();
+        let mut results = vec![work(0)];
+        results.extend(
+            others
+                .into_iter()
+                .map(|h| h.join().expect("no thread panics")),
+        );
+        results
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,7 +320,7 @@ pub(crate) enum Direction {
 /// an array over the graph cost 143 MB per thread and per call on France.
 pub(crate) struct UpwardSearch {
     dist: IdMap<Weight>,
-    heap: BinaryHeap<Reverse<(Weight, NodeId)>>,
+    heap: BinaryHeap<Reverse<(Weight, u32)>>,
 }
 
 impl UpwardSearch {
@@ -294,26 +331,27 @@ impl UpwardSearch {
         }
     }
 
-    fn dist(&self, v: NodeId) -> Weight {
+    fn dist(&self, v: u32) -> Weight {
         self.dist.get(v).unwrap_or(INFINITY)
     }
 
-    /// Searches from `starts`; calls `visit` on every node settled and not
-    /// stalled, with its cost.
+    /// Searches from `starts`; calls `visit` on the position of every node
+    /// settled and not stalled, with its cost.
+    ///
+    /// # Panics
+    /// If a start is not a node.
     pub(crate) fn run(
         &mut self,
         ch: &ContractionHierarchy,
         starts: &[(NodeId, Cost)],
         direction: Direction,
-        mut visit: impl FnMut(NodeId, Weight),
+        mut visit: impl FnMut(u32, Weight),
     ) {
         self.dist.clear();
         self.heap.clear();
         for &(v, c) in starts {
-            assert!((v as usize) < ch.num_nodes(), "{v} is not a node");
-            self.improve(v, pack_cost(c));
+            self.improve(ch.position(v), pack_cost(c));
         }
-        let edges = ch.edges();
         while let Some(Reverse((d, v))) = self.heap.pop() {
             if d > self.dist(v) {
                 continue;
@@ -324,36 +362,21 @@ impl UpwardSearch {
                 Direction::Forward => (ch.down_edges(v), ch.up_edges(v)),
                 Direction::Backward => (ch.up_edges(v), ch.down_edges(v)),
             };
-            let other_end = |e: u32| {
-                let edge = edges[e as usize];
-                let u = if direction == Direction::Forward {
-                    edge.from
-                } else {
-                    edge.to
-                };
-                (u, edge.weight())
-            };
-            let stalled = stalling.iter().any(|&e| {
-                let (u, w) = other_end(e);
-                self.dist.get(u).is_some_and(|du| du + w < d)
+            let stalled = stalling.iter().any(|e| {
+                let du = self.dist.get(e.node);
+                du.is_some_and(|du| du + e.weight() < d)
             });
             if stalled {
                 continue;
             }
             visit(v, d);
-            for &e in relaxed {
-                let edge = edges[e as usize];
-                let u = if direction == Direction::Forward {
-                    edge.to
-                } else {
-                    edge.from
-                };
-                self.improve(u, d + edge.weight());
+            for e in relaxed {
+                self.improve(e.node, d + e.weight());
             }
         }
     }
 
-    fn improve(&mut self, v: NodeId, d: Weight) {
+    fn improve(&mut self, v: u32, d: Weight) {
         let slot = self.dist.get_or_insert(v, INFINITY);
         if d < *slot {
             *slot = d;

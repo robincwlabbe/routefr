@@ -1,6 +1,6 @@
 //! The road graph with node positions and edge geometry, and its file format.
 //!
-//! # File format (version 5)
+//! # File format (version 6)
 //!
 //! Little-endian throughout:
 //!
@@ -15,26 +15,30 @@
 //! | edge geometry reference (`link << 1 \| reversed`) | m × u32 |
 //! | `geometry_first` | (l + 1) × u32 |
 //! | geometry points | g × 2 × i32 |
-//! | costs at geometry points (see [`ViaCost`]) | g × 5 × u32 |
-//! | node penalties at link ends (see [`EndPenalties`]) | l × 2 × u32 |
+//! | costs at geometry points: time, distance (see `costs.rs`) | g × 2 × u32 |
+//! | links with node penalties: count `p`, then link, first detail, penalty at `b`, at `a` | u32, p × 4 × u32 |
+//! | their details, point by point: count `q`, then backward time, forward and backward penalty | u32, q × 3 × u32 |
 //! | ferry links: count `f`, then the links in increasing order | u32, f × u32 |
 //! | turn graph: state count `s`, turn count `t`, base state count `b` | 3 × u32 |
 //! | turn graph `first_out` | (s + 1) × u32 |
 //! | turn `head`, `time_ms`, `distance_m` | 3 × t × u32 |
 //! | node-based edge of each state | s × u32 |
 //! | role of each state: 1 start only, 2 end only, 3 both | s × u8 |
-//! | contraction hierarchy: rank of each state | s × u32 |
-//! | CH edge count `c` | u32 |
-//! | CH edges: from, to, time, distance, first half, second half | c × 6 × u32 |
-//! | snapping index: segment count `k` | u32 |
-//! | its segments in tree order: link, segment | k × 2 × u32 |
+//! | contraction hierarchy: the states, highest rank first; edges refer to positions in this order | s × u32 |
+//! | its edges toward higher ranks: count `c`, where those of each position start | u32, (s + 1) × u32 |
+//! | their other end, time, distance and the node a shortcut goes over (see [`HalfEdge`]) | c × 4 × u32 |
+//! | its edges from higher ranks | the same |
+//! | snapping index: run count `k` | u32 |
+//! | its runs of segments in tree order: link, first segment | k × 2 × u32 |
 //! | its boxes, leaves first (count from `k`, see [`SnapIndex`]): min x, min y, max x, max y | 4 × f32 each |
 //! | checksum of everything before (see [`Checksum`]) | u64 |
 //!
 //! Version 1 had no turn graph; version 2 had neither costs at geometry
 //! points nor contraction hierarchy; version 3 had no snapping index and
 //! a byte-by-byte FNV-1a checksum (1 GB/s at best: 4 s on France); version
-//! 4 had no ferries.
+//! 4 had no ferries; version 5 stored the edges of the hierarchy apart from
+//! its lists, five numbers at every geometry point and every segment of the
+//! snapping index.
 
 use std::fmt;
 use std::fs::File;
@@ -42,14 +46,17 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 use routefr_core::checksum::{Checksum, HashingWriter};
-use routefr_core::{ChEdge, ChError, ContractionHierarchy, Cost, Graph, GraphError, NodeId};
+use routefr_core::{
+    ChError, ContractionHierarchy, Cost, EdgeLists, Graph, GraphError, HalfEdge, NodeId,
+};
 
 use crate::coord::Coord;
+use crate::costs::{CostsOfLink, Detailed, LinkCosts, PointDetail};
 use crate::snap::{self, SnapIndex};
 use crate::turns::{InvalidTurnGraph, StateRole, TurnGraph};
 
 const MAGIC: &[u8; 8] = b"RTFRGRPH";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// Costs at an intermediate point of a link (a road piece between nodes
 /// `a` and `b`). Node penalties (traffic signals, gates...) are paid on
@@ -111,6 +118,109 @@ pub struct Geometry {
     pub ferry_links: Vec<u32>,
 }
 
+/// Times from the tail of an edge to positions on its link (see
+/// [`RoadGraph::split_edge`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EdgeTimes<'a> {
+    costs: CostsOfLink<'a>,
+    /// Number of intermediate points of the link.
+    points: u32,
+    reversed: bool,
+    /// Time of the whole edge.
+    total: u64,
+}
+
+/// Times on one segment of the link of an edge, measured from the `a` end
+/// of the link: from there to just after the position travelling `a -> b`,
+/// or from the position to `a` travelling `b -> a`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SegmentTimes {
+    /// At the start and at the end of the segment, on its points.
+    ends: [u64; 2],
+    /// Between them: `after_start`, and `span` more over the segment.
+    after_start: u64,
+    span: u64,
+    reversed: bool,
+    total: u64,
+}
+
+impl EdgeTimes<'_> {
+    /// Times on segment `k`, from point `k` (0 is `a`) to the next.
+    pub fn on_segment(&self, k: u32) -> SegmentTimes {
+        // Time and penalty at point `k`, in the direction of the edge.
+        let point = |k: u32| -> (u64, u64) {
+            let ends = self.costs.ends;
+            let (time, penalty) = if k == 0 {
+                (0, if self.reversed { ends.a_backward_ms } else { 0 })
+            } else if k > self.points {
+                let penalty = if self.reversed { 0 } else { ends.b_forward_ms };
+                return (self.total, penalty.into());
+            } else {
+                let c = self.costs.at(k as usize - 1);
+                if self.reversed {
+                    (c.backward_ms, c.backward_penalty_ms)
+                } else {
+                    (c.forward_ms, c.forward_penalty_ms)
+                }
+            };
+            (time.into(), penalty.into())
+        };
+        let ((t0, p0), (t1, p1)) = (point(k), point(k + 1));
+        // The penalty of a point is paid by the part that passes it.
+        let (after_start, before_end) = if self.reversed {
+            (t0 + p0, t1)
+        } else {
+            (t0, t1.saturating_sub(p1))
+        };
+        SegmentTimes {
+            ends: [t0, t1],
+            after_start,
+            span: before_end.saturating_sub(after_start),
+            reversed: self.reversed,
+            total: self.total,
+        }
+    }
+
+    /// Time from the tail of the edge to `position`.
+    pub fn before(&self, position: LinkPosition) -> u64 {
+        self.on_segment(position.segment.min(self.points))
+            .before(position.fraction)
+    }
+}
+
+impl SegmentTimes {
+    /// Time from the tail of the edge to `fraction` of the segment.
+    pub fn before(&self, fraction: f64) -> u64 {
+        let fraction = fraction.clamp(0.0, 1.0);
+        let time = if fraction == 0.0 {
+            self.ends[0]
+        } else if fraction == 1.0 {
+            self.ends[1]
+        } else {
+            self.after_start + part(self.span, fraction)
+        };
+        let time = time.min(self.total);
+        if self.reversed {
+            self.total - time
+        } else {
+            time
+        }
+    }
+}
+
+fn part(x: u64, fraction: f64) -> u64 {
+    (x as f64 * fraction).round() as u64
+}
+
+/// A [`Geometry`] with its costs packed.
+struct Shape {
+    edge_link: Vec<u32>,
+    first: Vec<u32>,
+    points: Vec<Coord>,
+    costs: LinkCosts,
+    ferry_links: Vec<u32>,
+}
+
 /// Road graph: a node-based [`Graph`] with the position of each node and
 /// the shape of each edge, the edge-based [`TurnGraph`] routes are
 /// computed on, its contraction hierarchy, and the index points are
@@ -124,8 +234,7 @@ pub struct RoadGraph {
     /// Geometry of link `i` is `geometry[geometry_first[i]..geometry_first[i + 1]]`.
     geometry_first: Vec<u32>,
     geometry: Vec<Coord>,
-    geometry_costs: Vec<ViaCost>,
-    end_penalties: Vec<EndPenalties>,
+    costs: LinkCosts,
     /// In increasing order.
     ferry_links: Vec<u32>,
     turns: TurnGraph,
@@ -206,7 +315,41 @@ impl RoadGraph {
         turns: TurnGraph,
         ch: ContractionHierarchy,
     ) -> Result<Self, FormatError> {
-        let mut assembled = Self::assemble(graph, coords, geometry, turns, ch)?;
+        let invalid = |reason: &str| Err(FormatError::Invalid(reason.to_owned()));
+        let Geometry {
+            edge_link,
+            first,
+            points,
+            costs,
+            end_penalties,
+            ferry_links,
+        } = geometry;
+        if first.first() != Some(&0)
+            || first.windows(2).any(|w| w[0] > w[1])
+            || first[first.len() - 1] as usize != costs.len()
+        {
+            return invalid("one cost per geometry point expected");
+        }
+        if end_penalties.len() + 1 != first.len() {
+            return invalid("end penalties for each link expected");
+        }
+        let mut directions = vec![[false; 2]; end_penalties.len()];
+        for &g in &edge_link {
+            let Some(link) = directions.get_mut((g >> 1) as usize) else {
+                return invalid("an edge refers to an unknown link");
+            };
+            link[(g & 1) as usize] = true;
+        }
+        let packed = LinkCosts::new(&first, &costs, &end_penalties, |link| directions[link]);
+        drop((costs, end_penalties, directions));
+        let shape = Shape {
+            edge_link,
+            first,
+            points,
+            costs: packed,
+            ferry_links,
+        };
+        let mut assembled = Self::assemble(graph, coords, shape, turns, ch)?;
         assembled.snap = SnapIndex::new(&assembled);
         Ok(assembled)
     }
@@ -215,18 +358,17 @@ impl RoadGraph {
     fn assemble(
         graph: Graph,
         coords: Vec<Coord>,
-        geometry: Geometry,
+        shape: Shape,
         turns: TurnGraph,
         ch: ContractionHierarchy,
     ) -> Result<Self, FormatError> {
-        let Geometry {
+        let Shape {
             edge_link: edge_geometry,
             first: geometry_first,
             points: geometry,
-            costs: geometry_costs,
-            end_penalties,
+            costs,
             ferry_links,
-        } = geometry;
+        } = shape;
         let invalid = |reason: &str| Err(FormatError::Invalid(reason.to_owned()));
         if coords.len() != graph.num_nodes() {
             return invalid("one coordinate per node expected");
@@ -239,12 +381,6 @@ impl RoadGraph {
             || *geometry_first.last().unwrap_or(&0) as usize != geometry.len()
         {
             return invalid("geometry offsets are inconsistent");
-        }
-        if geometry_costs.len() != geometry.len() {
-            return invalid("one cost per geometry point expected");
-        }
-        if end_penalties.len() + 1 != geometry_first.len() {
-            return invalid("end penalties for each link expected");
         }
         let links = geometry_first.len() - 1;
         if ferry_links.windows(2).any(|w| w[0] >= w[1])
@@ -288,8 +424,7 @@ impl RoadGraph {
             edge_geometry,
             geometry_first,
             geometry,
-            geometry_costs,
-            end_penalties,
+            costs,
             ferry_links,
             turns,
             ch,
@@ -337,11 +472,23 @@ impl RoadGraph {
         (g >> 1, g & 1 == 1)
     }
 
-    /// Intermediate points of link `link` from its `a` end, with their costs.
-    pub fn link_points(&self, link: u32) -> (&[Coord], &[ViaCost]) {
+    /// Intermediate points of link `link`, from its `a` end.
+    pub fn link_points(&self, link: u32) -> &[Coord] {
         let range = self.geometry_first[link as usize] as usize
             ..self.geometry_first[link as usize + 1] as usize;
-        (&self.geometry[range.clone()], &self.geometry_costs[range])
+        &self.geometry[range]
+    }
+
+    /// Costs at intermediate point `k` (from 0) of link `link`.
+    pub fn via_cost(&self, link: u32, k: u32) -> ViaCost {
+        self.costs_of(link).at(k as usize)
+    }
+
+    fn costs_of(&self, link: u32) -> CostsOfLink<'_> {
+        let l = link as usize;
+        let points = self.geometry_first[l] as usize..self.geometry_first[l + 1] as usize;
+        self.costs
+            .of(link, points, self.link_edges[l].map(|e| e != u32::MAX))
     }
 
     /// Edges of link `link`: `a -> b` and `b -> a`, if they exist.
@@ -363,7 +510,7 @@ impl RoadGraph {
     /// Point `k` of link `link`: `a` for 0, then the intermediate points,
     /// then `b`.
     pub fn link_point(&self, link: u32, k: u32) -> Coord {
-        let (points, _) = self.link_points(link);
+        let points = self.link_points(link);
         match k as usize {
             0 => self.coord(self.link_nodes(link).0),
             k if k <= points.len() => points[k - 1],
@@ -383,83 +530,47 @@ impl RoadGraph {
     /// the one it starts from. The two parts add up to the cost of the
     /// edge.
     pub fn split_edge(&self, edge: usize, position: LinkPosition) -> (Cost, Cost) {
-        let (link, reversed) = self.edge_link(edge);
-        let (_, costs) = self.link_points(link);
-        let n = costs.len() as u32;
-        let [forward, backward] = self.link_edges(link);
-        let time = |e: Option<usize>| e.map_or(0, |e| u64::from(self.graph.edge(e).time_ms));
-        let (total_forward, total_backward) = (time(forward), time(backward));
+        let times = self.edge_times(edge);
+        let n = times.points;
         let e = self.graph.edge(edge);
         let total_distance = u64::from(e.distance_m);
-        let ends = self.end_penalties[link as usize];
-        // Point k (`a` is 0, `b` is n + 1) as: time from `a` to just after
-        // it travelling `a -> b`, penalty paid there; time from it to `a`
-        // travelling `b -> a`, penalty paid there; distance from `a`.
-        let point = |k: u32| -> [u64; 5] {
-            if k == 0 {
-                [0, 0, 0, u64::from(ends.a_backward_ms), 0]
-            } else if k > n {
-                let b = u64::from(ends.b_forward_ms);
-                [total_forward, b, total_backward, 0, total_distance]
-            } else {
-                let c = costs[k as usize - 1];
-                [
-                    c.forward_ms,
-                    c.forward_penalty_ms,
-                    c.backward_ms,
-                    c.backward_penalty_ms,
-                    c.distance_m,
-                ]
-                .map(u64::from)
-            }
+        // Distance from `a` to point `k` (`a` is 0, `b` is n + 1).
+        let point = |k: u32| match k {
+            0 => 0,
+            k if k > n => total_distance,
+            k => u64::from(times.costs.at(k as usize - 1).distance_m),
         };
         let k = position.segment.min(n);
-        let fraction = position.fraction.clamp(0.0, 1.0);
-        let part = |x: u64| (x as f64 * fraction).round() as u64;
-        let [f0, _, b0, pb0, d0] = point(k);
-        let [f1, pf1, b1, _, d1] = point(k + 1);
-        let distance = (d0 + part(d1.saturating_sub(d0))).min(total_distance);
-        // The point the position is on, if any.
-        let on = if fraction == 0.0 {
-            Some(point(k))
-        } else if fraction == 1.0 {
-            Some(point(k + 1))
-        } else {
-            None
-        };
-        let total_time = u64::from(e.time_ms);
-        let (before_ms, after_ms) = if reversed {
-            // From the position to `a`, its penalty excluded.
-            let to_a = match on {
-                Some([_, _, b, _, _]) => b,
-                None => b0 + pb0 + part(b1.saturating_sub(b0 + pb0)),
-            };
-            let to_a = to_a.min(total_time);
-            (total_time - to_a, to_a)
-        } else {
-            // From `a` to just after the position, its penalty included.
-            let a_to = match on {
-                Some([f, _, _, _, _]) => f,
-                None => f0 + part(f1.saturating_sub(pf1 + f0)),
-            };
-            let a_to = a_to.min(total_time);
-            (a_to, total_time - a_to)
-        };
-        let distance_before = if reversed {
+        let (d0, d1) = (point(k), point(k + 1));
+        let along = part(d1.saturating_sub(d0), position.fraction.clamp(0.0, 1.0));
+        let distance = (d0 + along).min(total_distance);
+        let distance_before = if times.reversed {
             total_distance - distance
         } else {
             distance
         };
+        let before_ms = times.on_segment(k).before(position.fraction);
         (
             Cost {
                 time_ms: before_ms,
                 distance_m: distance_before,
             },
             Cost {
-                time_ms: after_ms,
+                time_ms: u64::from(e.time_ms) - before_ms,
                 distance_m: total_distance - distance_before,
             },
         )
+    }
+
+    /// Times along edge `edge`.
+    pub(crate) fn edge_times(&self, edge: usize) -> EdgeTimes<'_> {
+        let (link, reversed) = self.edge_link(edge);
+        EdgeTimes {
+            costs: self.costs_of(link),
+            points: self.link_points(link).len() as u32,
+            reversed,
+            total: self.graph.edge(edge).time_ms.into(),
+        }
     }
 
     /// The node-based graph: intersections and dead ends, joined by edges.
@@ -567,23 +678,21 @@ impl RoadGraph {
         write_u32s(&mut w, &self.edge_geometry)?;
         write_u32s(&mut w, &self.geometry_first)?;
         write_coords(&mut w, &self.geometry)?;
+        let (points, detailed, details) = self.costs.parts();
+        write_records(&mut w, points.iter().copied())?;
+        w.write_all(&count(detailed.len()).to_le_bytes())?;
         write_records(
             &mut w,
-            self.geometry_costs.iter().map(|c| {
-                [
-                    c.forward_ms,
-                    c.backward_ms,
-                    c.forward_penalty_ms,
-                    c.backward_penalty_ms,
-                    c.distance_m,
-                ]
-            }),
-        )?;
-        write_records(
-            &mut w,
-            self.end_penalties
+            detailed
                 .iter()
-                .map(|p| [p.b_forward_ms, p.a_backward_ms]),
+                .map(|d| [d.link, d.first, d.ends.b_forward_ms, d.ends.a_backward_ms]),
+        )?;
+        w.write_all(&count(details.len()).to_le_bytes())?;
+        write_records(
+            &mut w,
+            details
+                .iter()
+                .map(|d| [d.backward_ms, d.forward_penalty_ms, d.backward_penalty_ms]),
         )?;
         w.write_all(&count(self.ferry_links.len()).to_le_bytes())?;
         write_u32s(&mut w, &self.ferry_links)?;
@@ -602,18 +711,22 @@ impl RoadGraph {
         write_u32s(&mut w, self.turns.state_edges())?;
         let roles: Vec<u8> = self.turns.roles().iter().map(|&r| r as u8).collect();
         w.write_all(&roles)?;
-        write_u32s(&mut w, self.ch.rank())?;
-        w.write_all(&count(self.ch.edges().len()).to_le_bytes())?;
-        write_records(
-            &mut w,
-            self.ch
-                .edges()
-                .iter()
-                .map(|e| [e.from, e.to, e.time_ms, e.distance_m, e.first, e.second]),
-        )?;
-        let (segments, boxes) = self.snap.parts();
-        w.write_all(&count(segments.len()).to_le_bytes())?;
-        write_records(&mut w, segments.iter().map(|&(link, k)| [link, k]))?;
+        let (nodes, up, down) = self.ch.parts();
+        write_u32s(&mut w, nodes)?;
+        for lists in [up, down] {
+            w.write_all(&count(lists.edges.len()).to_le_bytes())?;
+            write_u32s(&mut w, &lists.first)?;
+            write_records(
+                &mut w,
+                lists
+                    .edges
+                    .iter()
+                    .map(|e| [e.node, e.time_ms, e.distance_m, e.middle]),
+            )?;
+        }
+        let (runs, boxes) = self.snap.parts();
+        w.write_all(&count(runs.len()).to_le_bytes())?;
+        write_records(&mut w, runs.iter().map(|&(link, k)| [link, k]))?;
         write_records(&mut w, boxes.iter().map(|b| b.map(f32::to_bits)))?;
         let hash = w.hash.finish();
         w.inner.write_all(&hash.to_le_bytes())?;
@@ -662,17 +775,27 @@ impl RoadGraph {
         let edge_geometry = r.u32s(m)?;
         let geometry_first = r.u32s(links.checked_add(1).ok_or(FormatError::Truncated)?)?;
         let geometry = r.coords(g)?;
-        let geometry_costs = r.records(g, |c: [u32; 5]| ViaCost {
-            forward_ms: c[0],
-            backward_ms: c[1],
-            forward_penalty_ms: c[2],
-            backward_penalty_ms: c[3],
-            distance_m: c[4],
+        let points = r.records(g, |c: [u32; 2]| c)?;
+        let count = r.u32()? as usize;
+        let detailed = r.records(count, |[link, first, b_forward_ms, a_backward_ms]| {
+            Detailed {
+                link,
+                first,
+                ends: EndPenalties {
+                    b_forward_ms,
+                    a_backward_ms,
+                },
+            }
         })?;
-        let end_penalties = r.records(links, |p: [u32; 2]| EndPenalties {
-            b_forward_ms: p[0],
-            a_backward_ms: p[1],
-        })?;
+        let count = r.u32()? as usize;
+        let details = r.records(
+            count,
+            |[backward_ms, forward_penalty_ms, backward_penalty_ms]| PointDetail {
+                backward_ms,
+                forward_penalty_ms,
+                backward_penalty_ms,
+            },
+        )?;
         let ferry_count = r.u32()? as usize;
         let ferry_links = r.u32s(ferry_count)?;
         let states = r.u32()? as usize;
@@ -684,21 +807,24 @@ impl RoadGraph {
         let turn_distance = r.u32s(turn_count)?;
         let state_edge = r.u32s(states)?;
         let roles = r.read(states)?.to_vec();
-        let rank = r.u32s(states)?;
-        let ch_count = r.u32()? as usize;
-        let ch_edges = r.records(ch_count, |e: [u32; 6]| ChEdge {
-            from: e[0],
-            to: e[1],
-            time_ms: e[2],
-            distance_m: e[3],
-            first: e[4],
-            second: e[5],
-        })?;
-        let segment_count = r.u32()? as usize;
-        let segments = r.records(segment_count, |[link, k]: [u32; 2]| (link, k))?;
-        let boxes = r.records(snap::box_count(segment_count), |b: [u32; 4]| {
-            b.map(f32::from_bits)
-        })?;
+        let ch_nodes = r.u32s(states)?;
+        let mut lists = || -> Result<EdgeLists, FormatError> {
+            let count = r.u32()? as usize;
+            Ok(EdgeLists {
+                first: r.u32s(states + 1)?,
+                edges: r.records(count, |[node, time_ms, distance_m, middle]| HalfEdge {
+                    node,
+                    time_ms,
+                    distance_m,
+                    middle,
+                })?,
+            })
+        };
+        let (up, down) = (lists()?, lists()?);
+        let run_count = r.u32()? as usize;
+        let runs = r.records(run_count, |[link, k]: [u32; 2]| (link, k))?;
+        let box_count = snap::box_count(run_count);
+        let boxes = r.records(box_count, |b: [u32; 4]| b.map(f32::from_bits))?;
         if r.left != 0 {
             return Err(FormatError::Invalid("trailing bytes".to_owned()));
         }
@@ -718,23 +844,22 @@ impl RoadGraph {
         let graph = Graph::from_csr(first_out, head, time_ms, distance_m)?;
         let turn_graph = Graph::from_csr(turn_first_out, turn_head, turn_time, turn_distance)?;
         let turns = TurnGraph::from_parts(turn_graph, state_edge, roles, base_states, m)?;
-        let ch = ContractionHierarchy::from_parts(rank, ch_edges)?;
-        let mut assembled = Self::assemble(
-            graph,
-            coords,
-            Geometry {
-                edge_link: edge_geometry,
-                first: geometry_first,
-                points: geometry,
-                costs: geometry_costs,
-                end_penalties,
-                ferry_links,
-            },
-            turns,
-            ch,
-        )?;
-        assembled.snap = SnapIndex::from_parts(&assembled, segments, boxes)
-            .map_err(|reason| FormatError::Invalid(reason.to_owned()))?;
+        let ch = ContractionHierarchy::from_parts(ch_nodes, up, down)?;
+        let invalid = |reason: &str| FormatError::Invalid(reason.to_owned());
+        if geometry_first[0] != 0 || geometry_first.windows(2).any(|w| w[0] > w[1]) {
+            return Err(invalid("geometry offsets are inconsistent"));
+        }
+        let costs =
+            LinkCosts::from_parts(&geometry_first, points, detailed, details).map_err(invalid)?;
+        let shape = Shape {
+            edge_link: edge_geometry,
+            first: geometry_first,
+            points: geometry,
+            costs,
+            ferry_links,
+        };
+        let mut assembled = Self::assemble(graph, coords, shape, turns, ch)?;
+        assembled.snap = SnapIndex::from_parts(&assembled, runs, boxes).map_err(invalid)?;
         Ok(assembled)
     }
 
@@ -950,6 +1075,93 @@ mod tests {
         .unwrap()
     }
 
+    /// Nodes on a row, joined by two-way links of 0 to 40 random points:
+    /// links of one segment, of several runs, and runs of every length.
+    fn winding(rng: &mut impl FnMut(u32) -> u32) -> RoadGraph {
+        const NODES: u32 = 12;
+        let mut edges = Vec::new();
+        for v in 1..NODES {
+            for (from, to) in [(v - 1, v), (v, v - 1)] {
+                edges.push(InputEdge {
+                    from,
+                    to,
+                    time_ms: 1000,
+                    distance_m: 100,
+                });
+            }
+        }
+        let graph = Graph::from_edges(NODES as usize, &edges).unwrap();
+        // In CSR order, `v` has its edge back to `v - 1`, then to `v + 1`.
+        let edge_link = (0..NODES)
+            .flat_map(|v| {
+                [
+                    (v > 0).then(|| (v - 1) << 1 | 1),
+                    (v + 1 < NODES).then_some(v << 1),
+                ]
+            })
+            .flatten()
+            .collect::<Vec<u32>>();
+        let mut near = |x: u32| Coord {
+            lat_e7: 488_000_000 + rng(40_000) as i32,
+            lon_e7: 23_000_000 + (x * 20_000 + rng(40_000)) as i32,
+        };
+        let coords: Vec<Coord> = (0..NODES).map(&mut near).collect();
+        let (mut first, mut points) = (vec![0], Vec::new());
+        for link in 0..NODES - 1 {
+            let count = [0, 1, 6, 7, 8, 9, 15, 16, 17, 33, 40][link as usize];
+            points.extend((0..count).map(|_| near(link)));
+            first.push(points.len() as u32);
+        }
+        let turns = turns_of(&graph, &edge_link);
+        let ch = ContractionHierarchy::build(turns.graph()).unwrap();
+        let geometry = Geometry {
+            edge_link,
+            costs: vec![ViaCost::default(); points.len()],
+            end_penalties: vec![EndPenalties::default(); first.len() - 1],
+            first,
+            points,
+            ferry_links: Vec::new(),
+        };
+        RoadGraph::from_parts(graph, coords, geometry, turns, ch).unwrap()
+    }
+
+    #[test]
+    fn nearest_segments_match_a_scan_of_all_of_them() {
+        let mut x = 88_172_645_463_325_252_u64;
+        let mut rng = move |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % u64::from(n)) as u32
+        };
+        for _ in 0..20 {
+            let g = winding(&mut rng);
+            let segments: usize = (0..g.num_links() as u32)
+                .map(|l| g.link_points(l).len() + 1)
+                .sum();
+            for _ in 0..20 {
+                let c = Coord {
+                    lat_e7: 487_980_000 + rng(80_000) as i32,
+                    lon_e7: 22_980_000 + rng(320_000) as i32,
+                };
+                let found: Vec<_> = g.snap_index().nearest(&g, c).collect();
+                // Every segment once, nearest first, in a fixed order when
+                // several are as near.
+                let mut all: Vec<_> = found.iter().map(|s| (s.link, s.position.segment)).collect();
+                all.sort_unstable();
+                all.dedup();
+                assert_eq!((found.len(), all.len()), (segments, segments));
+                let scan = crate::snap::scan(&g, c);
+                let order = found.iter().map(|s| (s.link, s.position.segment));
+                assert!(order.eq(scan), "around {c:?}");
+            }
+            let (runs, boxes) = g.snap_index().parts();
+            let mut twice = runs.to_vec();
+            twice[0] = twice[1];
+            assert!(SnapIndex::from_parts(&g, twice, boxes.to_vec()).is_err());
+        }
+    }
+
     #[test]
     fn round_trip_through_bytes() {
         let g = sample();
@@ -984,30 +1196,29 @@ mod tests {
     #[test]
     fn snap_index_is_saved_and_checked() {
         let g = sample();
-        let (segments, boxes) = g.snap_index().parts();
-        let (segments, boxes) = (segments.to_vec(), boxes.to_vec());
-        assert!(!segments.is_empty());
+        let (runs, boxes) = g.snap_index().parts();
+        let (runs, boxes) = (runs.to_vec(), boxes.to_vec());
+        assert!(!runs.is_empty());
         assert_eq!(
-            SnapIndex::from_parts(&g, segments.clone(), boxes.clone()).as_ref(),
+            SnapIndex::from_parts(&g, runs.clone(), boxes.clone()).as_ref(),
             Ok(g.snap_index())
         );
-        let mut twice = segments.clone();
-        twice[0] = twice[1];
-        assert!(SnapIndex::from_parts(&g, twice, boxes.clone()).is_err());
-        let mut unknown = segments.clone();
-        unknown[0].1 = 1000;
-        assert!(SnapIndex::from_parts(&g, unknown, boxes.clone()).is_err());
-        assert!(SnapIndex::from_parts(&g, segments[1..].to_vec(), boxes.clone()).is_err());
+        for k in [1, 8] {
+            let mut unknown = runs.clone();
+            unknown[0].1 = k;
+            assert!(SnapIndex::from_parts(&g, unknown, boxes.clone()).is_err());
+        }
+        assert!(SnapIndex::from_parts(&g, runs[1..].to_vec(), boxes.clone()).is_err());
         // Link 1 is a ferry: not in the index, and refused there.
-        assert!(segments.iter().all(|&(link, _)| link != 1));
-        let mut ferry = segments.clone();
+        assert!(runs.iter().all(|&(link, _)| link != 1));
+        let mut ferry = runs.clone();
         ferry[0] = (1, 0);
         assert!(SnapIndex::from_parts(&g, ferry, boxes.clone()).is_err());
         let mut inverted = boxes.clone();
         inverted[0].swap(0, 2);
         inverted[0][0] += 1.0;
-        assert!(SnapIndex::from_parts(&g, segments.clone(), inverted).is_err());
-        assert!(SnapIndex::from_parts(&g, segments, boxes[1..].to_vec()).is_err());
+        assert!(SnapIndex::from_parts(&g, runs.clone(), inverted).is_err());
+        assert!(SnapIndex::from_parts(&g, runs, boxes[1..].to_vec()).is_err());
     }
 
     #[test]
@@ -1052,8 +1263,8 @@ mod tests {
                     edge_link,
                     first,
                     points: g.geometry.clone(),
-                    costs: g.geometry_costs.clone(),
-                    end_penalties: g.end_penalties.clone(),
+                    costs: vec![g.via_cost(0, 0), g.via_cost(0, 1)],
+                    end_penalties: vec![EndPenalties::default(); 2],
                     ferry_links,
                 },
                 g.turns.clone(),
@@ -1077,7 +1288,7 @@ mod tests {
                 first: vec![0, 2, 2],
                 points: g.geometry.clone(),
                 costs: Vec::new(),
-                end_penalties: g.end_penalties.clone(),
+                end_penalties: vec![EndPenalties::default(); 2],
                 ferry_links: Vec::new(),
             },
             g.turns.clone(),

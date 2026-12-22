@@ -6,6 +6,104 @@ suivent le [versionnage sémantique](https://semver.org/lang/fr/). Le
 journal détaillé, avec les mesures de chaque étape, est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).
 
+## [0.2.0] - 2026-12-22
+
+Version de performance : les mêmes réponses, plus vite et avec moins de
+mémoire. **Les graphes sont à réimporter** (format de fichier 6) ; les
+index d'adresses ne changent pas.
+
+Sur la France, trajets, matrices et isochrones rendent les mêmes réponses
+que la 0.1.0, à l'octet près (1 000 trajets, matrices jusqu'à
+5 000 × 5 000, 12 isochrones). Le détail des choix est dans la décision
+D28 de [`docs/DECISIONS.md`](docs/DECISIONS.md), les mesures de référence
+dans [`docs/PERFORMANCES.md`](docs/PERFORMANCES.md).
+
+### Performances
+
+France, mêmes points et même machine (Apple M1 Pro, 8 cœurs, 16 Go), un
+client sauf mention ; médianes, sauf 5 000 × 5 000 (meilleur de 2) :
+
+| | 0.1.0 | 0.2.0 | gain |
+|---|---|---|---|
+| trajet sans géométrie, médiane / p99 | 2,10 / 8,37 ms | 0,29 / 0,39 ms | × 7 / × 21 |
+| trajet avec géométrie, médiane / p99 | 2,86 / 5,41 ms | 0,85 / 1,45 ms | × 3,4 / × 3,7 |
+| matrice 10 × 10, JSON | 12,0 ms | 1,6 ms | × 7,5 |
+| matrice 100 × 100, JSON | 16,0 ms | 4,9 ms | × 3,3 |
+| matrice 1 000 × 1 000, JSON / binaire | 123 / 86 ms | 69 / 50 ms | × 1,8 / × 1,7 |
+| matrice 5 000 × 5 000, JSON / binaire | 1,80 / 0,56 s | 0,86 / 0,49 s | × 2,1 / × 1,1 |
+| isochrones 15 et 60 min | 458 ms | 39 ms | × 12 |
+| trajets par seconde, 32 clients | 2 515 | 6 822 | × 2,7 |
+| isochrones de 60 min par seconde, 8 clients | 9 | 85 | × 9 |
+| serveur prêt à répondre | 11,0 s | 2,8 s | × 3,9 |
+| import de la France | 6 min 8 s à 6 min 46 s | 5 min 10 s à 5 min 30 s | − 17 % environ |
+
+### Tailles et mémoire
+
+| | 0.1.0 | 0.2.0 |
+|---|---|---|
+| fichier `.graph`, France | 5,06 Go | 3,69 Go |
+| fichier `.graph`, Île-de-France | 234 Mo | 179 Mo |
+| serveur au repos, France | 6,7 Go | 3,9 Go |
+| serveur au pire mesuré (8 isochrones de 120 min à la fois) | 12 Go | 6,8 Go |
+| pic de l'import, France | 9,7 à 15,4 Go | 9,4 à 13,6 Go (inchangé en pratique) |
+| image Docker, sur disque / à télécharger | 126 / 35 Mo | 8,6 / 3,6 Mo |
+| cartes du README | 2,13 Mo (JPEG) | 0,56 Mo (WebP) |
+
+### Changé
+
+- **Hiérarchie de contraction** : chaque arête est rangée une seule fois,
+  dans la liste de son nœud, et les nœuds suivent leur rang ; une
+  recherche lit les arêtes d'un nœud d'un trait. Trajets et matrices
+  partagent ces listes.
+- **Trajets** : les recherches s'arrêtent aux nœuds mal atteints
+  (*stall-on-demand*, déjà utilisé par les matrices) ; `geometry=none` ne
+  reconstruit plus l'itinéraire. Le graphe des virages inversé, que le
+  serveur gardait en mémoire, a disparu.
+- **Matrices** : les seaux ne prennent de place que pour les nœuds
+  atteints (et non pour tout le graphe) et sont construits en parallèle.
+- **Isochrones** : recherche par tranches d'une seconde environ au lieu
+  d'une file à tas ; état rangé par pages de nœuds voisins ; grille
+  remplie par plusieurs threads (`--matrix-threads`) ; contours suivis
+  sans table de hachage.
+- **Numérotation des nœuds** : l'import donne des numéros voisins aux
+  lieux voisins (courbe de Hilbert). `routefr-osm points` et `pairs`
+  tirent donc d'autres points qu'avant pour une même graine.
+- **Rattachement** : l'index regroupe jusqu'à huit segments consécutifs.
+- **Coûts le long des tronçons** : une forme courte pour les tronçons sans
+  pénalité, une table à part pour les autres.
+- **Chargement** : la hiérarchie est vérifiée sur tous les cœurs.
+- **Écriture des nombres** dans les réponses JSON et GeoJSON, sans le
+  formatage général de Rust.
+- **Image Docker** : elle ne contient plus que les programmes et les
+  bibliothèques système qu'ils chargent, **sans shell** : `docker exec …
+  sh` ne marche plus (`docker debug`, `docker cp` et `docker logs`, si).
+- **Bibliothèque Rust**, signatures changées : `ReachGrid::new` prend un
+  nombre de threads ; `Router::reach` prend `&self` ; `contour` et
+  `Grid::values` sont en `u32` (`UNREACHED` pour un sommet non atteint) ;
+  `BoundedSearch::run` ne rend plus rien, `touched` remplace `reached` ;
+  `RoadGraph::link_points` ne rend que les points, `via_cost` donne les
+  coûts ; `ContractionHierarchy::from_parts` et `parts` travaillent sur
+  des `EdgeLists` de `HalfEdge` (`ChEdge`, `rank` et `edges` ont disparu).
+
+### Corrigé
+
+- Un point de départ d'où ne partent que des ferries pouvait se retrouver
+  hors de sa propre isochrone.
+
+### Retiré
+
+- **PHAST** : l'option `--phast-from-minutes`, le champ
+  `phast_from_minutes` de `/info`, l'entrée `search` de l'en-tête
+  `Server-Timing` des isochrones, et dans la bibliothèque `Phast`,
+  `ReachSearch` et `Router::reach_with`. La nouvelle recherche va plus
+  vite à toutes les durées (Île-de-France, 60 min : 39 ms contre 72).
+
+### Compromis connus
+
+- L'image Docker n'a plus de shell pour déboguer sur place.
+- Le pic de mémoire de l'import n'a pas baissé : il faut toujours 16 Go
+  pour importer la France.
+
 ## [0.1.0] - 2026-12-22
 
 Première version publique.
@@ -40,4 +138,5 @@ Première version publique.
 - Image publiée sur `ghcr.io/robincwlabbe/routefr` pour linux/amd64 et
   linux/arm64, à chaque tag de version.
 
+[0.2.0]: https://github.com/robincwlabbe/routefr/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/robincwlabbe/routefr/releases/tag/v0.1.0

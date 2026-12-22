@@ -1,12 +1,13 @@
 //! Snapping coordinates to the road network: an R-tree of the segments of
 //! every link, in a conformal projection.
 //!
-//! The tree is packed once and never changes: segments sorted along a
-//! Hilbert curve, grouped by `FANOUT` into leaves, leaves grouped the same
-//! way into the level above, and so on. It stores only which segment each
-//! entry is (8 bytes) and one box per node (16 bytes, so about 5 bytes per
-//! segment), in flat arrays. Segment ends are projected again from the
-//! graph when a search reaches them.
+//! The tree is packed once and never changes. Its leaves are *runs*: up to
+//! `RUN` segments in a row on a link, whose points are next to each other
+//! in memory. Runs are sorted along a Hilbert curve, grouped by `FANOUT`
+//! into nodes, nodes grouped the same way into the level above, and so on.
+//! The tree stores where each run starts (8 bytes) and one box per run and
+//! per node (16 bytes), in flat arrays. Segment ends are projected again
+//! from the graph when a search reaches them.
 //!
 //! The index is built at import and saved with the graph
 //! ([`SnapIndex::parts`], [`SnapIndex::from_parts`]): building it takes
@@ -15,7 +16,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use crate::coord::Coord;
+use crate::coord::{Coord, hilbert};
 use crate::road_graph::{LinkPosition, RoadGraph};
 
 /// Earth radius of the spherical Mercator projection, in meters.
@@ -144,34 +145,17 @@ fn box_distance_2(b: &SmallBox, p: &[f64; 2]) -> f64 {
 
 /// Entries per node of the tree.
 const FANOUT: usize = 4;
+/// Segments per run, at most.
+const RUN: u32 = 8;
 
-/// Position of `(x, y)` along a Hilbert curve over a 2^16 × 2^16 grid.
-fn hilbert(mut x: u32, mut y: u32) -> u64 {
-    const N: u32 = 1 << 16;
-    let mut d = 0u64;
-    let mut s = N / 2;
-    while s > 0 {
-        let rx = u32::from(x & s > 0);
-        let ry = u32::from(y & s > 0);
-        d += u64::from(s) * u64::from(s) * u64::from((3 * rx) ^ ry);
-        if ry == 0 {
-            if rx == 1 {
-                x = N - 1 - x;
-                y = N - 1 - y;
-            }
-            std::mem::swap(&mut x, &mut y);
-        }
-        s /= 2;
-    }
-    d
-}
-
-/// What a search has queued: a node of the tree (its level, 0 for leaves,
-/// and its index there) or a segment (its index in the sorted order).
+/// What a search has queued: a node of the tree (its level, 0 for runs,
+/// and its index there) or a segment (its link and its number there). At
+/// equal distance, nodes come first, then segments in this order: the
+/// segment found does not depend on the shape of the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Entry {
     Node(u32, u32),
-    Segment(u32),
+    Segment(u32, u32),
 }
 
 /// A point of the road network.
@@ -190,12 +174,14 @@ pub struct Snapped {
 /// Spatial index of the segments of a [`RoadGraph`], for that graph only.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SnapIndex {
-    /// Segments `(link, segment)`, in tree order.
-    segments: Vec<(u32, u32)>,
-    /// Boxes of the nodes, level by level from the leaves up: the nodes of
-    /// level `l` are `boxes[levels[l]..levels[l + 1]]`. Node `j` of level
-    /// `l` holds entries `FANOUT * j..` of level `l - 1` (segments for the
-    /// leaves); the last level has a single node, the root.
+    /// Runs `(link, first segment)`, in tree order: a run goes on for
+    /// `RUN` segments or to the end of its link.
+    runs: Vec<(u32, u32)>,
+    /// Boxes, level by level: those of the runs, then those of the nodes
+    /// above them, up to the root. Level `l` is
+    /// `boxes[levels[l]..levels[l + 1]]`, and node `j` of level `l > 0`
+    /// holds entries `FANOUT * j..` of level `l - 1`; the last level has a
+    /// single entry.
     boxes: Vec<SmallBox>,
     levels: Vec<usize>,
 }
@@ -203,10 +189,10 @@ pub struct SnapIndex {
 /// Boxes are never NaN: built from coordinates, or checked when read.
 impl Eq for SnapIndex {}
 
-/// Where each level of the tree over `segments` segments starts in its
-/// boxes, leaves first, and where the last one ends.
-fn levels_for(segments: usize) -> Vec<usize> {
-    let mut levels = vec![0, segments.div_ceil(FANOUT)];
+/// Where each level of the tree over `runs` runs starts in its boxes, runs
+/// first, and where the last one ends.
+fn levels_for(runs: usize) -> Vec<usize> {
+    let mut levels = vec![0, runs];
     while levels[levels.len() - 1] - levels[levels.len() - 2] > 1 {
         let count = levels[levels.len() - 1] - levels[levels.len() - 2];
         levels.push(levels[levels.len() - 1] + count.div_ceil(FANOUT));
@@ -214,91 +200,99 @@ fn levels_for(segments: usize) -> Vec<usize> {
     levels
 }
 
-/// Number of boxes in the tree over `segments` segments.
-pub(crate) fn box_count(segments: usize) -> usize {
-    *levels_for(segments).last().expect("at least two offsets")
+/// Number of boxes in the tree over `runs` runs.
+pub(crate) fn box_count(runs: usize) -> usize {
+    *levels_for(runs).last().expect("at least two offsets")
+}
+
+/// Number of segments of link `link`.
+fn segments(graph: &RoadGraph, link: u32) -> u32 {
+    graph.link_points(link).len() as u32 + 1
+}
+
+/// The links routes can start and end on: not ferries.
+fn roads(graph: &RoadGraph) -> impl Iterator<Item = u32> + '_ {
+    (0..graph.num_links() as u32).filter(|&link| !graph.is_ferry(link))
+}
+
+/// The segments of the run of link `link` that starts at `k`.
+fn run(graph: &RoadGraph, link: u32, k: u32) -> impl Iterator<Item = Segment> + '_ {
+    let end = (k + RUN).min(segments(graph, link));
+    let mut from = project(graph.link_point(link, k));
+    (k..end).map(move |segment| {
+        let to = project(graph.link_point(link, segment + 1));
+        let from = std::mem::replace(&mut from, to);
+        Segment {
+            from,
+            to,
+            link,
+            segment,
+        }
+    })
 }
 
 impl SnapIndex {
     /// Indexes every segment of every link of `graph` but ferries: routes
     /// neither start nor end on them.
     pub fn new(graph: &RoadGraph) -> Self {
-        // Centers of the segments, and the box around all of them.
-        let mut centers = Vec::new();
+        let mut found: Vec<(SmallBox, u32, u32)> = Vec::new();
         let mut all = EMPTY;
-        for link in 0..graph.num_links() as u32 {
-            if graph.is_ferry(link) {
-                continue;
-            }
-            let last = graph.link_points(link).0.len() as u32 + 1;
-            let mut from = project(graph.link_point(link, 0));
-            for k in 0..last {
-                let to = project(graph.link_point(link, k + 1));
-                let center = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
-                all = union(all, [center[0], center[1], center[0], center[1]]);
-                centers.push((center, link, k));
-                from = to;
+        for link in roads(graph) {
+            for k in (0..segments(graph, link)).step_by(RUN as usize) {
+                let b = run(graph, link, k).fold(EMPTY, |b, s| union(b, s.envelope()));
+                all = union(all, b);
+                found.push((shrink(b), link, k));
             }
         }
-        let cell = |v: f64, lo: f64, hi: f64| {
-            if hi > lo {
-                ((v - lo) / (hi - lo) * 65535.0).round() as u32
+        // Boxes are rounded outward: a center can be just outside.
+        let cell = |lo: f32, hi: f32, axis: usize| {
+            let (from, to) = (all[axis], all[axis + 2]);
+            let center = (f64::from(lo) + f64::from(hi)) / 2.0;
+            if to > from {
+                ((center - from) / (to - from) * 65535.0)
+                    .round()
+                    .clamp(0.0, 65535.0) as u32
             } else {
                 0
             }
         };
-        let mut keyed: Vec<(u64, u32, u32)> = centers
-            .iter()
-            .map(|&(c, link, k)| {
-                let key = hilbert(cell(c[0], all[0], all[2]), cell(c[1], all[1], all[3]));
-                (key, link, k)
-            })
-            .collect();
-        drop(centers);
-        keyed.sort_unstable();
-        let segments: Vec<(u32, u32)> = keyed.iter().map(|&(_, link, k)| (link, k)).collect();
-        drop(keyed);
-
-        // Leaves, then each level above, until a single root.
-        let mut boxes: Vec<SmallBox> = segments
-            .chunks(FANOUT)
-            .map(|chunk| {
-                shrink(chunk.iter().fold(EMPTY, |b, &(link, k)| {
-                    union(b, Segment::of(graph, link, k).envelope())
-                }))
-            })
-            .collect();
-        let levels = levels_for(segments.len());
+        found.sort_by_cached_key(|&(b, link, k)| {
+            (hilbert(cell(b[0], b[2], 0), cell(b[1], b[3], 1)), link, k)
+        });
+        let runs: Vec<(u32, u32)> = found.iter().map(|&(_, link, k)| (link, k)).collect();
+        let levels = levels_for(runs.len());
+        let mut boxes: Vec<SmallBox> = Vec::with_capacity(levels[levels.len() - 1]);
+        boxes.extend(found.iter().map(|&(b, _, _)| b));
+        drop(found);
         for level in levels.windows(3) {
-            let above: Vec<SmallBox> = boxes[level[0]..level[1]]
-                .chunks(FANOUT)
-                .map(|chunk| shrink(chunk.iter().fold(EMPTY, |b, c| union(b, widen(c)))))
-                .collect();
-            boxes.extend(above);
+            for start in (level[0]..level[1]).step_by(FANOUT) {
+                let below = &boxes[start..(start + FANOUT).min(level[1])];
+                let around = below.iter().fold(EMPTY, |b, c| union(b, widen(c)));
+                boxes.push(shrink(around));
+            }
         }
         debug_assert_eq!(boxes.len(), *levels.last().unwrap());
         Self {
-            segments,
+            runs,
             boxes,
             levels,
         }
     }
 
-    /// What [`Self::from_parts`] takes back: the segments `(link, segment)`
-    /// in tree order, and the boxes of the nodes, level by level from the
-    /// leaves up (their number follows from that of the segments, see
-    /// `box_count`).
+    /// What [`Self::from_parts`] takes back: the runs `(link, first
+    /// segment)` in tree order, and the boxes, level by level from the runs
+    /// up (their number follows from that of the runs, see `box_count`).
     pub fn parts(&self) -> (&[(u32, u32)], &[[f32; 4]]) {
-        (&self.segments, &self.boxes)
+        (&self.runs, &self.boxes)
     }
 
     /// The index of `graph` from the parts [`Self::parts`] gave, checking
-    /// that it holds every segment of every link but ferries once and that
-    /// the boxes are boxes. Whether they hold their contents is not checked: that
-    /// would cost as much as building the index.
+    /// that it holds every run of every link but ferries once and that the
+    /// boxes are boxes. Whether they hold their contents is not checked:
+    /// that would cost as much as building the index.
     pub fn from_parts(
         graph: &RoadGraph,
-        segments: Vec<(u32, u32)>,
+        runs: Vec<(u32, u32)>,
         boxes: Vec<[f32; 4]>,
     ) -> Result<Self, &'static str> {
         // Segments of link `l` are numbered from `start(l) = first(l) + l`,
@@ -306,18 +300,15 @@ impl SnapIndex {
         // p of them has p + 1 segments.
         let links = graph.num_links() as u32;
         let start = |link: u32| graph.link_points_start(link) as usize + link as usize;
-        let total = start(links);
-        let ferry_segments: usize = graph
-            .ferry_links()
-            .iter()
-            .map(|&l| start(l + 1) - start(l))
+        let expected: usize = roads(graph)
+            .map(|link| segments(graph, link).div_ceil(RUN) as usize)
             .sum();
-        if segments.len() != total - ferry_segments {
+        if runs.len() != expected {
             return Err("the snapping index does not hold every segment");
         }
-        let mut seen = vec![0u64; total.div_ceil(64)];
-        for &(link, k) in &segments {
-            if link >= links || k as usize >= start(link + 1) - start(link) {
+        let mut seen = vec![0u64; start(links).div_ceil(64)];
+        for &(link, k) in &runs {
+            if link >= links || k % RUN != 0 || k >= segments(graph, link) {
                 return Err("the snapping index refers to an unknown segment");
             }
             if graph.is_ferry(link) {
@@ -329,7 +320,7 @@ impl SnapIndex {
             }
             seen[i / 64] |= 1 << (i % 64);
         }
-        let levels = levels_for(segments.len());
+        let levels = levels_for(runs.len());
         if boxes.len() != *levels.last().expect("at least two offsets") {
             return Err("the snapping index has the wrong number of boxes");
         }
@@ -337,7 +328,7 @@ impl SnapIndex {
             return Err("the snapping index holds an empty or invalid box");
         }
         Ok(Self {
-            segments,
+            runs,
             boxes,
             levels,
         })
@@ -356,7 +347,7 @@ impl SnapIndex {
         // Searched best first: entries by distance (non-negative floats
         // order as their bits do), nodes before segments at equal distance.
         let mut queue: BinaryHeap<Reverse<(u64, Entry)>> = BinaryHeap::new();
-        if !self.segments.is_empty() {
+        if !self.runs.is_empty() {
             let root = self.levels.len() - 2;
             let distance = box_distance_2(&self.boxes[self.levels[root]], &p);
             queue.push(Reverse((distance.to_bits(), Entry::Node(root as u32, 0))));
@@ -364,18 +355,15 @@ impl SnapIndex {
         std::iter::from_fn(move || {
             while let Some(Reverse((_, entry))) = queue.pop() {
                 match entry {
-                    Entry::Segment(i) => {
-                        let (link, k) = self.segments[i as usize];
+                    Entry::Segment(link, k) => {
                         return Some(snapped(c, &p, &Segment::of(graph, link, k)));
                     }
                     Entry::Node(0, j) => {
-                        let start = FANOUT * j as usize;
-                        let end = (start + FANOUT).min(self.segments.len());
-                        for (i, &(link, k)) in self.segments[start..end].iter().enumerate() {
-                            let distance = Segment::of(graph, link, k).distance_2(&p);
-                            let entry = Entry::Segment((start + i) as u32);
-                            queue.push(Reverse((distance.to_bits(), entry)));
-                        }
+                        let (link, k) = self.runs[j as usize];
+                        queue.extend(run(graph, link, k).map(|s| {
+                            let entry = Entry::Segment(link, s.segment);
+                            Reverse((s.distance_2(&p).to_bits(), entry))
+                        }));
                     }
                     Entry::Node(level, j) => {
                         let below = level as usize - 1;
@@ -414,6 +402,23 @@ fn snapped(c: Coord, p: &[f64; 2], s: &Segment) -> Snapped {
         coord,
         distance_m: c.distance_m(coord),
     }
+}
+
+/// Every segment `(link, segment)` of the roads of `graph`, nearest to `c`
+/// first, by looking at all of them: what [`SnapIndex::nearest`] is tested
+/// against.
+#[cfg(test)]
+pub(crate) fn scan(graph: &RoadGraph, c: Coord) -> Vec<(u32, u32)> {
+    let p = project(c);
+    let mut all: Vec<(u64, u32, u32)> = roads(graph)
+        .flat_map(|link| (0..segments(graph, link)).map(move |k| (link, k)))
+        .map(|(link, k)| {
+            let distance = Segment::of(graph, link, k).distance_2(&p);
+            (distance.to_bits(), link, k)
+        })
+        .collect();
+    all.sort_unstable();
+    all.into_iter().map(|(_, link, k)| (link, k)).collect()
 }
 
 #[cfg(test)]

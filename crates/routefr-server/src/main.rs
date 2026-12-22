@@ -13,7 +13,7 @@ usage: routefr-server <graph> [--addr <host:port>] [--workers <n>]
                       [--isochrones <n>] [--matrix-threads <n>]
                       [--max-matrix-cells <n>]
                       [--max-snap-m <m>] [--max-isochrone-minutes <m>]
-                      [--min-isochrone-cell-m <m>] [--phast-from-minutes <m>]
+                      [--min-isochrone-cell-m <m>]
                       [--geocode <index>] [--max-geocode-queries <n>]
 
 Serves the graph on http://<addr>/ (default 127.0.0.1:8080): GET /route,
@@ -24,12 +24,11 @@ with --geocode, an address index built by routefr-geocode, GET and POST
 Positions are lon,lat. --workers requests are computed at the same time
 (default: one per core), of which at most --isochrones isochrones (default:
 half the cores, leaving the other workers to routes and matrices); each
-matrix uses --matrix-threads threads (default: one per core). Matrices are
-limited to --max-matrix-cells cells (default 25000000), points to
---max-snap-m meters from a road (default 5000), isochrones to
---max-isochrone-minutes (default 120) and to cells of at least
---min-isochrone-cell-m meters (default 50). With --phast-from-minutes,
-isochrones that long or longer use PHAST.";
+matrix, and the grid of each isochrone, uses --matrix-threads threads
+(default: one per core). Matrices are limited to --max-matrix-cells cells
+(default 25000000), points to --max-snap-m meters from a road (default
+5000), isochrones to --max-isochrone-minutes (default 120) and to cells of
+at least --min-isochrone-cell-m meters (default 50).";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -65,7 +64,6 @@ fn run(args: &[String]) -> Result<()> {
             "--max-snap-m" => config.max_snap_m = value(first)?.parse()?,
             "--max-isochrone-minutes" => config.max_isochrone_minutes = value(first)?.parse()?,
             "--min-isochrone-cell-m" => config.min_isochrone_cell_m = value(first)?.parse()?,
-            "--phast-from-minutes" => config.phast_from_minutes = Some(value(first)?.parse()?),
             "--geocode" => geocode_path = Some(value(first)?.as_str()),
             "--max-geocode-queries" => config.max_geocode_queries = value(first)?.parse()?,
             "-h" | "--help" => {
