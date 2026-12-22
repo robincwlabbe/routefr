@@ -73,6 +73,11 @@ et Leaflet de `unpkg.com`. Les serveurs de tuiles d'OpenStreetMap ont une
 qui convient à une page de contrôle, pas à un service public très
 fréquenté : pour celui-là, il faut une autre source de tuiles.
 
+**Les cartes du README** (`docs/images/*.jpg`) sont dessinées sur ces
+mêmes tuiles, passées en gris, et portent la mention « © OpenStreetMap
+contributors » dans leur coin. Les refaire demande quelques dizaines de
+tuiles par carte (`scripts/readme_visuals.py maps`).
+
 ## Tailles
 
 Mesurées sur les fichiers de décembre 2026 (format de graphe 5).

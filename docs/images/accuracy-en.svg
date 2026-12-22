@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="410" viewBox="0 0 820 410" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Travel time against OSRM, 1,000 routes across France</title>
+<rect x="0.5" y="0.5" width="819" height="409" rx="10" fill="#ffffff" stroke="rgba(11,11,11,0.10)"/>
+<text x="28.0" y="40.0" font-size="18" fill="#191919" font-weight="600" text-anchor="start">Travel time against OSRM, 1,000 routes across France</text>
+<text x="28.0" y="63.0" font-size="13" fill="#666666" font-weight="400" text-anchor="start">Gap (routefr − OSRM) / OSRM, in bins of 0.02 point. Median −0.01 %, 95 % of routes within 0.07 %, largest 0.39 %.</text>
+<g transform="translate(0,0)">
+<line x1="80" y1="336.0" x2="792" y2="336.0" stroke="#c2c2c2"/>
+<text x="72.0" y="340.0" font-size="12" fill="#666666" font-weight="400" text-anchor="end">0</text>
+<line x1="80" y1="280.0" x2="792" y2="280.0" stroke="#e7e7e7"/>
+<text x="72.0" y="284.0" font-size="12" fill="#666666" font-weight="400" text-anchor="end">100</text>
+<line x1="80" y1="224.0" x2="792" y2="224.0" stroke="#e7e7e7"/>
+<text x="72.0" y="228.0" font-size="12" fill="#666666" font-weight="400" text-anchor="end">200</text>
+<line x1="80" y1="168.0" x2="792" y2="168.0" stroke="#e7e7e7"/>
+<text x="72.0" y="172.0" font-size="12" fill="#666666" font-weight="400" text-anchor="end">300</text>
+<line x1="80" y1="112.0" x2="792" y2="112.0" stroke="#e7e7e7"/>
+<text x="72.0" y="116.0" font-size="12" fill="#666666" font-weight="400" text-anchor="end">400</text>
+<text x="72.0" y="100.0" font-size="12" fill="#666666" font-weight="400" text-anchor="end">routes</text>
+<path d="M81.0,336.0 v-0.8 a0.75,0.75 0 0 1 0.75,-0.75 h22.9 a0.75,0.75 0 0 1 0.75,0.75 v0.8 z" fill="#257de0"/>
+
+
+
+
+
+<path d="M239.2,336.0 v-0.8 a0.75,0.75 0 0 1 0.75,-0.75 h22.9 a0.75,0.75 0 0 1 0.75,0.75 v0.8 z" fill="#257de0"/>
+
+<path d="M292.0,336.0 v-0.8 a0.75,0.75 0 0 1 0.75,-0.75 h22.9 a0.75,0.75 0 0 1 0.75,0.75 v0.8 z" fill="#257de0"/>
+
+<path d="M344.7,336.0 v-0.8 a0.75,0.75 0 0 1 0.75,-0.75 h22.9 a0.75,0.75 0 0 1 0.75,0.75 v0.8 z" fill="#257de0"/>
+<path d="M371.1,336.0 v-1.1 a1.12,1.12 0 0 1 1.12,-1.12 h22.1 a1.12,1.12 0 0 1 1.12,1.12 v1.1 z" fill="#257de0"/>
+<path d="M397.4,336.0 v-0.8 a0.75,0.75 0 0 1 0.75,-0.75 h22.9 a0.75,0.75 0 0 1 0.75,0.75 v0.8 z" fill="#257de0"/>
+<path d="M423.8,336.0 v-2.8 a2.8000000000000003,2.8000000000000003 0 0 1 2.8000000000000003,-2.8000000000000003 h18.8 a2.8000000000000003,2.8000000000000003 0 0 1 2.8000000000000003,2.8000000000000003 v2.8 z" fill="#257de0"/>
+<path d="M450.2,336.0 v-2.2 a2.24,2.24 0 0 1 2.24,-2.24 h19.9 a2.24,2.24 0 0 1 2.24,2.24 v2.2 z" fill="#257de0"/>
+<path d="M476.6,336.0 v-2.8 a2.8000000000000003,2.8000000000000003 0 0 1 2.8000000000000003,-2.8000000000000003 h18.8 a2.8000000000000003,2.8000000000000003 0 0 1 2.8000000000000003,2.8000000000000003 v2.8 z" fill="#257de0"/>
+<path d="M502.9,336.0 v-13.9 a4.0,4.0 0 0 1 4.0,-4.0 h16.4 a4.0,4.0 0 0 1 4.0,4.0 v13.9 z" fill="#257de0"/>
+<path d="M529.3,336.0 v-47.0 a4.0,4.0 0 0 1 4.0,-4.0 h16.4 a4.0,4.0 0 0 1 4.0,4.0 v47.0 z" fill="#257de0"/>
+<path d="M555.7,336.0 v-119.2 a4.0,4.0 0 0 1 4.0,-4.0 h16.4 a4.0,4.0 0 0 1 4.0,4.0 v119.2 z" fill="#257de0"/>
+<path d="M582.0,336.0 v-194.2 a4.0,4.0 0 0 1 4.0,-4.0 h16.4 a4.0,4.0 0 0 1 4.0,4.0 v194.2 z" fill="#257de0"/>
+<path d="M608.4,336.0 v-99.0 a4.0,4.0 0 0 1 4.0,-4.0 h16.4 a4.0,4.0 0 0 1 4.0,4.0 v99.0 z" fill="#257de0"/>
+<path d="M634.8,336.0 v-28.5 a4.0,4.0 0 0 1 4.0,-4.0 h16.4 a4.0,4.0 0 0 1 4.0,4.0 v28.5 z" fill="#257de0"/>
+<path d="M661.1,336.0 v-3.9 a3.9200000000000004,3.9200000000000004 0 0 1 3.9200000000000004,-3.9200000000000004 h16.5 a3.9200000000000004,3.9200000000000004 0 0 1 3.9200000000000004,3.9200000000000004 v3.9 z" fill="#257de0"/>
+<path d="M687.5,336.0 v-1.4 a1.4000000000000001,1.4000000000000001 0 0 1 1.4000000000000001,-1.4000000000000001 h21.6 a1.4000000000000001,1.4000000000000001 0 0 1 1.4000000000000001,1.4000000000000001 v1.4 z" fill="#257de0"/>
+<path d="M713.9,336.0 v-0.8 a0.75,0.75 0 0 1 0.75,-0.75 h22.9 a0.75,0.75 0 0 1 0.75,0.75 v0.8 z" fill="#257de0"/>
+<path d="M740.3,336.0 v-0.8 a0.75,0.75 0 0 1 0.75,-0.75 h22.9 a0.75,0.75 0 0 1 0.75,0.75 v0.8 z" fill="#257de0"/>
+
+<line x1="80.0" y1="336" x2="80.0" y2="341" stroke="#c2c2c2"/>
+<text x="80.0" y="356.0" font-size="12" fill="#666666" font-weight="400" text-anchor="middle">−0.4 %</text>
+<line x1="211.9" y1="336" x2="211.9" y2="341" stroke="#c2c2c2"/>
+<text x="211.9" y="356.0" font-size="12" fill="#666666" font-weight="400" text-anchor="middle">−0.3 %</text>
+<line x1="343.7" y1="336" x2="343.7" y2="341" stroke="#c2c2c2"/>
+<text x="343.7" y="356.0" font-size="12" fill="#666666" font-weight="400" text-anchor="middle">−0.2 %</text>
+<line x1="475.6" y1="336" x2="475.6" y2="341" stroke="#c2c2c2"/>
+<text x="475.6" y="356.0" font-size="12" fill="#666666" font-weight="400" text-anchor="middle">−0.1 %</text>
+<line x1="607.4" y1="336" x2="607.4" y2="341" stroke="#c2c2c2"/>
+<text x="607.4" y="356.0" font-size="12" fill="#666666" font-weight="400" text-anchor="middle">0 %</text>
+<line x1="739.3" y1="336" x2="739.3" y2="341" stroke="#c2c2c2"/>
+<text x="739.3" y="356.0" font-size="12" fill="#666666" font-weight="400" text-anchor="middle">+0.1 %</text>
+<line x1="607.4" y1="108" x2="607.4" y2="336" stroke="#666666" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="615.4" y="120.0" font-size="12" fill="#666666" font-weight="400" text-anchor="start">same time as OSRM</text>
+</g>
+<text x="28.0" y="392.0" font-size="11" fill="#666666" font-weight="400" text-anchor="start">Apple M1 Pro (8 cores, 16 GB) · OSRM 26.11.0 (CH) · OpenStreetMap France, 2026-12-20 · details in docs/PERFORMANCES.md</text>
+</svg>

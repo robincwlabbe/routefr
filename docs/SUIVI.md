@@ -75,6 +75,33 @@ Points ouverts, sans urgence :
 
 ## Journal
 
+### 2026-12-22 — Visuels du README (D27)
+
+**Fait**
+
+- `scripts/readme_visuals.py` : `charts` écrit trois graphiques SVG en
+  anglais et en français (matrices France contre la `table` d'OSRM,
+  écart de temps sur 1 000 trajets, latence des trajets) ; `maps`
+  demande au serveur un trajet Paris → Ajaccio et les isochrones de
+  Paris, reprend les tournées de `tournees.py`, et photographie chaque
+  carte avec Chrome sans fenêtre (`docs/images/*.jpg`).
+- Section « In pictures » / « En images » dans les deux README ;
+  mentions des tuiles dans `DONNEES.md`, commandes dans `CLAUDE.md` et
+  `CONTRIBUTING.md`.
+
+**Mesuré** (graphe `france-roads`, serveur local)
+
+- Paris → Ajaccio : 16 h 25 min, 1 189 km, ferry Nice → Ajaccio
+  compris ; isochrones de Paris à 15, 30, 45 et 60 min (maille de
+  200 m) en 1,1 s ; 45 adresses autour de Rungis, matrice 46 × 46 en
+  6 ms, trois tournées de 14 à 17 arrêts par PyVRP en 10 s.
+- Images : 6 SVG de 4 à 6 Ko, 3 JPEG de 0,55 à 0,77 Mo.
+
+**Validation** : chaque image regardée après rendu (libellés, débords,
+tuiles chargées) ; palette vérifiée par le validateur de couleurs
+(catégorielle à trois teintes pour les tournées, rampe ordonnée pour les
+isochrones).
+
 ### 2026-12-22 — Image Docker publiée sur ghcr.io (D26)
 
 **Fait**

@@ -21,6 +21,35 @@ national address database (Base Adresse Nationale, BAN).
 - **One profile**: car, fixed at import. No turn-by-turn instructions, map
   matching, live traffic or public transport.
 
+## In pictures
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/route.jpg" alt="Route from Paris to Ajaccio on a map, through the Rhône valley to Nice, then by ferry to Corsica"></td>
+<td width="50%"><img src="docs/images/isochrones.jpg" alt="Areas reached by car from Paris in 15, 30, 45 and 60 minutes"></td>
+</tr>
+<tr>
+<td>Paris → Ajaccio: 16 h 25 min and 1,189 km, the ferry from Nice included (<code>GET /route</code>).</td>
+<td>What Paris reaches by car in 15, 30, 45 and 60 min (<code>GET /isochrone</code>).</td>
+</tr>
+</table>
+
+![Three delivery routes from Rungis across the south of Paris](docs/images/tours.jpg)
+
+*45 addresses of the BAN around Rungis, their 46 × 46 time matrix computed
+in process in 6 ms, and the routes of three vans solved by PyVRP in 10 s
+([`tournees.py`](crates/routefr-py/examples/tournees.py)).*
+
+![Matrices: routefr 16 ms against 153 ms for OSRM at 100 × 100, 125 ms against 2.16 s at 1,000 × 1,000, 1.94 s against 21.9 s at 5,000 × 5,000](docs/images/matrices-en.svg)
+
+![Travel time gap to OSRM on 1,000 routes across France: median −0.01 %, 95 % within 0.07 %, largest 0.39 %](docs/images/accuracy-en.svg)
+
+![Route latency: with geometry, median 3.07 ms against 5.16 ms for OSRM; time and distance only, 1.82 ms against 2.35 ms](docs/images/routes-en.svg)
+
+Conditions, commands and every figure:
+[`docs/PERFORMANCES.md`](docs/PERFORMANCES.md). The images are made by
+[`scripts/readme_visuals.py`](scripts/readme_visuals.py).
+
 The project documentation is in French; this page is the English entry
 point.
 

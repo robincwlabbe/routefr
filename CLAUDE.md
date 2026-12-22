@@ -39,6 +39,10 @@ transports en commun, profils modifiables à chaque requête.
   `routefr-server` sous charge.
 - `routefr-geocode import <ban.ndjson.gz> <index>` puis `routefr-geocode
   check <index>` : index d'adresses et taux de réussite du géocodage.
+- `python3 -I scripts/readme_visuals.py charts` : graphiques des bancs
+  du README (SVG, anglais et français) ; `maps --server <url> --tours
+  <geojson>` : cartes des réponses de l'API (Chrome sans fenêtre, tuiles
+  OSM), avec un serveur sur la France et les tournées de `tournees.py`.
 - `scripts/setup_py.sh` (une fois) puis `scripts/check_py.sh` : construit
   le module Python, l'installe dans `data/tools/py` et lance ses tests.
 - `data/tools/py/bin/python -I scripts/compare_vrp.py` : vrp contre
@@ -75,7 +79,9 @@ transports en commun, profils modifiables à chaque requête.
   d'accord.
 - **Publication.** Les chiffres de référence sont dans
   `docs/PERFORMANCES.md` (machine, versions, commandes) : le mettre à
-  jour quand une mesure de référence change. Aucun chemin local ni
+  jour quand une mesure de référence change, avec les graphiques du
+  README (`scripts/readme_visuals.py`, qui en reprend les chiffres).
+  Aucun chemin local ni
   donnée personnelle dans les fichiers suivis.
 
 ## Organisation

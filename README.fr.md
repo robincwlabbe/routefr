@@ -16,6 +16,36 @@ isochrones, géocodage sur la Base Adresse Nationale (BAN).
 - Les choix d'architecture : [`docs/DECISIONS.md`](docs/DECISIONS.md)
 - Contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md) ; les versions : [`CHANGELOG.md`](CHANGELOG.md)
 
+## En images
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/route.jpg" alt="Trajet de Paris à Ajaccio sur une carte, par la vallée du Rhône jusqu'à Nice, puis en ferry jusqu'en Corse"></td>
+<td width="50%"><img src="docs/images/isochrones.jpg" alt="Zones atteintes en voiture depuis Paris en 15, 30, 45 et 60 minutes"></td>
+</tr>
+<tr>
+<td>Paris → Ajaccio : 16 h 25 min et 1 189 km, ferry depuis Nice compris (<code>GET /route</code>).</td>
+<td>Ce que Paris atteint en voiture en 15, 30, 45 et 60 min (<code>GET /isochrone</code>).</td>
+</tr>
+</table>
+
+![Trois tournées de livraison depuis Rungis dans le sud de Paris](docs/images/tours.jpg)
+
+*45 adresses de la BAN autour de Rungis, leur matrice de temps 46 × 46
+calculée dans le processus en 6 ms, et les tournées de trois camionnettes
+résolues par PyVRP en 10 s
+([`tournees.py`](crates/routefr-py/examples/tournees.py)).*
+
+![Matrices : routefr 16 ms contre 153 ms pour OSRM en 100 × 100, 125 ms contre 2,16 s en 1 000 × 1 000, 1,94 s contre 21,9 s en 5 000 × 5 000](docs/images/matrices-fr.svg)
+
+![Écart de temps avec OSRM sur 1 000 trajets en France : médiane −0,01 %, 95 % à moins de 0,07 %, au plus 0,39 %](docs/images/accuracy-fr.svg)
+
+![Trajets : avec géométrie, médiane 3,07 ms contre 5,16 ms pour OSRM ; temps et distance seuls, 1,82 ms contre 2,35 ms](docs/images/routes-fr.svg)
+
+Conditions, commandes et tous les chiffres :
+[`docs/PERFORMANCES.md`](docs/PERFORMANCES.md). Les images sont faites par
+[`scripts/readme_visuals.py`](scripts/readme_visuals.py).
+
 ```bash
 git clone https://github.com/robincwlabbe/routefr.git
 cd routefr

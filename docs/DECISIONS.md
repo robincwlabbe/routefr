@@ -1079,3 +1079,23 @@ diffusé sous ODbL, et une machine gratuite de la CI ne peut pas la
 construire (14 Go de disque, quand l'extrait, le graphe, la BAN et
 l'index en prennent déjà plus de 12). Elle reste une option de la
 feuille de route.
+
+## D27 — Visuels du README : SVG écrits à la main, cartes par Chrome sans fenêtre — adoptée
+
+**Graphiques des bancs en SVG**, écrits par `scripts/readme_visuals.py`
+avec la seule bibliothèque standard de Python, plutôt qu'avec matplotlib :
+aucune dépendance de plus, des fichiers de quelques Ko que GitHub affiche
+nets à toute taille, et la main sur chaque trait (barres fines, valeurs
+au bout, grille discrète, couleurs vérifiées pour les daltoniens). Une
+version anglaise et une française, pour les deux README. Les temps sont
+recopiés de `docs/PERFORMANCES.md` ; les écarts avec OSRM viennent des
+1 000 trajets de `compare_osrm.sh`.
+
+**Cartes des réponses de l'API** : une page Leaflet par carte, avec la
+réponse du serveur dedans, photographiée par Chrome sans fenêtre
+(`--headless`), sur les tuiles d'OpenStreetMap passées en gris pour que
+le tracé ressorte. Ce sont de vraies réponses (`/route`, `/isochrone`,
+et les tournées de `tournees.py`), sur le graphe de la France. Les
+tuiles ont leur mention dans l'image ; JPEG plutôt que PNG (0,6 à 0,8 Mo
+au lieu de 2,5 à 3,2 Mo par carte), par `sips` de macOS. Chrome n'est pas
+une dépendance du projet : seulement de ce script, à lancer à la main.

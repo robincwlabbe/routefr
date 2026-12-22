@@ -56,7 +56,9 @@ La CI lance les mêmes vérifications sur chaque pull request.
 - **Mesures.** Une étape qui change les performances met à jour
   `docs/SUIVI.md` avec les chiffres mesurés, et
   [`docs/PERFORMANCES.md`](docs/PERFORMANCES.md) si les chiffres de
-  référence changent.
+  référence changent, ainsi que les graphiques du README : les chiffres
+  sont en tête de [`scripts/readme_visuals.py`](scripts/readme_visuals.py),
+  puis `python3 -I scripts/readme_visuals.py charts`.
 
 ## Signaler un trajet faux
 
