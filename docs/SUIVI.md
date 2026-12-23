@@ -6,12 +6,12 @@
   sur <https://github.com/robincwlabbe/routefr>, image
   `ghcr.io/robincwlabbe/routefr` pour amd64 et arm64, D26), avec les correctifs qui ont suivi P6 (état clairsemé D22, virages tronqués comme OSRM, ponts
   mobiles) et les ferries (D23 : Corse, îles, bacs). **Version
-  actuelle : 0.2.0** (2026-12-22, tag `v0.2.0`, D28) : mêmes réponses que la
-  0.1.0, plus vite et avec moins de mémoire. routefr tourne sur la France
-  entière : import en 5 min 10 s à 5 min 30 s, serveur prêt en 3 s (3,9 Go,
+  actuelle : 0.2.1** (2026-12-23, tag `v0.2.1`, D29 et D30) : mêmes
+  réponses que la 0.1.0 et la 0.2.0, matrices plus rapides, plus de grosses
+  réponses coupées sous macOS ; les graphes de la 0.2.0 restent valables.
+  routefr tourne sur la France entière : import en 5 min 10 s à 5 min 30 s, serveur prêt en 3 s (3,9 Go,
   4 à 6,8 Go sous charge), un trajet en 0,85 ms avec sa géométrie, matrice
-  1 000 × 1 000 en 0,04 à 0,05 s par HTTP sur 8 threads (OSRM : 2,1 s ;
-  méthode D29, pas encore publiée),
+  1 000 × 1 000 en 0,04 à 0,05 s par HTTP sur 8 threads (OSRM : 2,1 s),
   isochrone d'une heure en 31 ms.
   Contre OSRM sur 1 000 trajets France, 0,02 % d'écart de temps en
   médiane, 0,39 % au plus. Géocodage BAN (D24) : 99,5 à 100 % des

@@ -4,10 +4,11 @@ Ce rapport rassemble les mesures de routefr et sa comparaison avec OSRM,
 le moteur de routage libre de référence, sur les mêmes extraits
 d'OpenStreetMap. Chaque mesure se refait avec les scripts du dépôt ; le
 détail, étape par étape, est dans le journal de [`SUIVI.md`](SUIVI.md).
-Les chiffres de routefr sont ceux de la version 0.2.0, sauf les matrices :
-elles sont mesurées avec la méthode de la décision
-[D29](DECISIONS.md), qui viendra avec la version suivante. Les écarts
-d'une version à l'autre sont dans le [`CHANGELOG`](../CHANGELOG.md).
+Les matrices sont mesurées avec la méthode de la version 0.2.1 (décision
+[D29](DECISIONS.md)) ; les autres chiffres de routefr datent de la 0.2.0,
+dont la 0.2.1 ne modifie que les matrices et l'envoi des grosses réponses
+sous macOS (D30). Les écarts d'une version à l'autre sont dans le
+[`CHANGELOG`](../CHANGELOG.md).
 
 **En bref, sur la France entière :**
 

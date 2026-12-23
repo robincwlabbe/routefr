@@ -6,7 +6,7 @@ suivent le [versionnage sémantique](https://semver.org/lang/fr/). Le
 journal détaillé, avec les mesures de chaque étape, est dans
 [`docs/SUIVI.md`](docs/SUIVI.md).
 
-## [Non publié]
+## [0.2.1] - 2026-12-23
 
 Matrices plus rapides, mêmes réponses à l'octet près, et plus de grosses
 réponses coupées sous macOS. Les graphes de la 0.2.0 restent valables :
@@ -18,7 +18,7 @@ de [`docs/DECISIONS.md`](docs/DECISIONS.md).
 France, mêmes points et même machine que pour la 0.2.0, 8 threads, un
 client, par HTTP ; médianes, sauf 5 000 × 5 000 (meilleur de 2) :
 
-| | 0.2.0 | nouveau | gain |
+| | 0.2.0 | 0.2.1 | gain |
 |---|---|---|---|
 | matrice 10 × 10, JSON | 1,6 ms | 1,1 ms | × 1,5 |
 | matrice 100 × 100, JSON | 4,9 ms | 5,0 ms | aucun |
@@ -183,5 +183,6 @@ Première version publique.
 - Image publiée sur `ghcr.io/robincwlabbe/routefr` pour linux/amd64 et
   linux/arm64, à chaque tag de version.
 
+[0.2.1]: https://github.com/robincwlabbe/routefr/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/robincwlabbe/routefr/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/robincwlabbe/routefr/releases/tag/v0.1.0

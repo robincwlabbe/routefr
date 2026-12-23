@@ -63,13 +63,13 @@ pip install ../../target/wheels/routefr-*.whl
 **Docker.** L'image contient les quatre programmes, sans données ; le
 serveur en est le point d'entrée et écoute sur le port 8080. Elle est
 publiée pour chaque version sur
-[`ghcr.io/robincwlabbe/routefr`](https://github.com/robincwlabbe/routefr/pkgs/container/routefr) (étiquettes `0.2.0`, `0.2`
+[`ghcr.io/robincwlabbe/routefr`](https://github.com/robincwlabbe/routefr/pkgs/container/routefr) (étiquettes `0.2.1`, `0.2`
 et `latest`), pour linux/amd64 et linux/arm64. Les exemples de ce guide
 l'appellent `routefr` :
 
 ```bash
-docker pull ghcr.io/robincwlabbe/routefr:0.2.0
-docker tag ghcr.io/robincwlabbe/routefr:0.2.0 routefr
+docker pull ghcr.io/robincwlabbe/routefr:0.2.1
+docker tag ghcr.io/robincwlabbe/routefr:0.2.1 routefr
 ```
 
 ou la construisent depuis le dépôt : `docker build -t routefr .`
@@ -181,11 +181,11 @@ les fichiers sont les mêmes sur x86-64 et ARM.
 ```bash
 scp data/graphs/france.graph data/ban/france.geocode serveur:/srv/routefr/
 docker run -d --name routefr --restart unless-stopped -p 8080:8080 \
-    -v /srv/routefr:/data:ro ghcr.io/robincwlabbe/routefr:0.2.0 \
+    -v /srv/routefr:/data:ro ghcr.io/robincwlabbe/routefr:0.2.1 \
     /data/france.graph --geocode /data/france.geocode
 ```
 
-Fixer la version de l'image (`0.2.0` plutôt que `latest`) : une version
+Fixer la version de l'image (`0.2.1` plutôt que `latest`) : une version
 qui change le format des fichiers refuse les anciens, et la mise à jour du
 programme se fait alors avec celle des données.
 

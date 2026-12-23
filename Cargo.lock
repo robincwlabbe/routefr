@@ -718,11 +718,11 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "routefr-core"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "routefr-geocode"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "routefr-core",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "routefr-osm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "osmpbf",
  "routefr-core",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "routefr-py"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "numpy",
  "pyo3",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "routefr-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "libc",

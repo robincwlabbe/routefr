@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: routefr
-  version: 0.2.0
+  version: 0.2.1
   summary: Routage voiture sur la France, pour les problèmes d'optimisation.
   description: |
     API HTTP de `routefr-server` sur un graphe chargé une fois (décision D20
